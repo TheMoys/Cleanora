@@ -1,6 +1,6 @@
 'use client';
 
-import { Camera } from 'lucide-react';
+import { Camera, Images } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatDateTime, getInitials } from '@/lib/format';
 import type { CleaningCompletion, Roommate, Space } from '@/types/domain';
@@ -85,6 +85,7 @@ export function HistoryTab({
           {filtered.map((item) => {
             const space = spaceById.get(item.spaceId);
             const roommate = roommateById.get(item.roommateId);
+            const photoCount = item.photoUrls?.length || 1;
 
             return (
               <article
@@ -94,8 +95,8 @@ export function HistoryTab({
                 <button
                   type="button"
                   onClick={() => onPreviewPhoto(item)}
-                  aria-label={`Ampliar foto de ${space?.name ?? 'limpieza'} hecha por ${roommate?.name ?? 'compañero'}`}
-                  className="block w-full aspect-[4/3] bg-[var(--bg-subtle)] overflow-hidden cursor-pointer group"
+                  aria-label={`Ampliar ${photoCount > 1 ? `${photoCount} fotos` : 'foto'} de ${space?.name ?? 'limpieza'} hecha por ${roommate?.name ?? 'compañero'}`}
+                  className="relative block w-full aspect-[4/3] bg-[var(--bg-subtle)] overflow-hidden cursor-pointer group"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -104,6 +105,12 @@ export function HistoryTab({
                     loading="lazy"
                     className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                   />
+                  {photoCount > 1 && (
+                    <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
+                      <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                      {photoCount} fotos
+                    </span>
+                  )}
                 </button>
 
                 <div className="p-3.5 space-y-2">

@@ -423,11 +423,21 @@ export class LocalJsonStore implements DataStore {
   async createCompletion(input: CreateCompletionInput): Promise<CleaningCompletion> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
-      const ext = input.contentType === 'image/webp' ? 'webp' : 'jpg';
       const id = crypto.randomUUID();
-      const filename = `${id}.${ext}`;
       await ensureDirs();
-      await fs.writeFile(path.join(UPLOADS_DIR, filename), input.imageBuffer);
+
+      const photoPaths: string[] = [];
+      const photoUrls: string[] = [];
+
+      await Promise.all(
+        input.images.map(async (img, idx) => {
+          const ext = img.contentType === 'image/webp' ? 'webp' : 'jpg';
+          const filename = `${id}-${idx + 1}.${ext}`;
+          await fs.writeFile(path.join(UPLOADS_DIR, filename), img.buffer);
+          photoPaths[idx] = filename;
+          photoUrls[idx] = `/api/uploads/${filename}`;
+        }),
+      );
 
       const completion: CleaningCompletion = {
         id,
@@ -435,8 +445,10 @@ export class LocalJsonStore implements DataStore {
         spaceId: input.spaceId,
         roommateId: input.roommateId,
         weekKey: input.weekKey,
-        photoPath: filename,
-        photoUrl: `/api/uploads/${filename}`,
+        photoPath: photoPaths[0],
+        photoUrl: photoUrls[0],
+        photoPaths,
+        photoUrls,
         note: input.note,
         captureMethod: 'live_camera',
         cameraLabel: input.cameraLabel,
@@ -454,14 +466,24 @@ export class LocalJsonStore implements DataStore {
     return db.completions
       .filter((c) => c.householdId === householdId)
       .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
-      .slice(0, limit);
+      .slice(0, limit)
+      .map((c) => ({
+        ...c,
+        photoPaths: c.photoPaths?.length ? c.photoPaths : [c.photoPath],
+        photoUrls: c.photoUrls?.length ? c.photoUrls : [c.photoUrl],
+      }));
   }
 
   async listCompletionsForWeek(householdId: string, weekKey: string): Promise<CleaningCompletion[]> {
     const db = await readOrInitDb();
     return db.completions
       .filter((c) => c.householdId === householdId && c.weekKey === weekKey)
-      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+      .map((c) => ({
+        ...c,
+        photoPaths: c.photoPaths?.length ? c.photoPaths : [c.photoPath],
+        photoUrls: c.photoUrls?.length ? c.photoUrls : [c.photoUrl],
+      }));
   }
 
   async listSupplies(householdId: string): Promise<SupplyItem[]> {

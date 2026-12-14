@@ -23,7 +23,7 @@ export async function POST(request: Request) {
       householdId: auth.household.id,
       roommateId: auth.roommate.id,
       spaceId: space.id,
-      ttlSeconds: 90,
+      ttlSeconds: 180,
     });
 
     return NextResponse.json({

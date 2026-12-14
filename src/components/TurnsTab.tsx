@@ -386,7 +386,9 @@ export function TurnsTab({
                             className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] active:scale-[0.98] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                           >
                             <Eye className="h-4 w-4" aria-hidden="true" />
-                            Ver foto ({formatDayTime(completion.completedAt)})
+                            {(completion.photoUrls?.length || 1) > 1
+                              ? `Ver ${completion.photoUrls.length} fotos`
+                              : `Ver foto (${formatDayTime(completion.completedAt)})`}
                           </button>
                           <button
                             type="button"

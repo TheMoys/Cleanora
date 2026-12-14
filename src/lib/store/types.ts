@@ -12,6 +12,11 @@ import type {
   WeeklyOverride,
 } from '@/types/domain';
 
+export interface CompletionImageInput {
+  buffer: Buffer;
+  contentType: 'image/jpeg' | 'image/webp';
+}
+
 export interface CreateCompletionInput {
   householdId: string;
   spaceId: string;
@@ -20,8 +25,7 @@ export interface CreateCompletionInput {
   note: string;
   cameraLabel: string;
   challengeToken: string;
-  imageBuffer: Buffer;
-  contentType: 'image/jpeg' | 'image/webp';
+  images: CompletionImageInput[];
 }
 
 export interface DataStore {

@@ -72,14 +72,25 @@ function mapSpace(row: Row): Space {
 }
 
 function mapCompletion(row: Row): CleaningCompletion {
+  const photoPath = String(row.photo_path);
+  const photoUrl = String(row.photo_url);
+  const rawPaths = Array.isArray(row.photo_paths)
+    ? row.photo_paths.map((item) => String(item)).filter(Boolean)
+    : [];
+  const rawUrls = Array.isArray(row.photo_urls)
+    ? row.photo_urls.map((item) => String(item)).filter(Boolean)
+    : [];
+
   return {
     id: String(row.id),
     householdId: String(row.household_id),
     spaceId: String(row.space_id),
     roommateId: String(row.roommate_id),
     weekKey: String(row.week_key),
-    photoPath: String(row.photo_path),
-    photoUrl: String(row.photo_url),
+    photoPath,
+    photoUrl,
+    photoPaths: rawPaths.length > 0 ? rawPaths : [photoPath],
+    photoUrls: rawUrls.length > 0 ? rawUrls : [photoUrl],
     note: String(row.note ?? ''),
     captureMethod: 'live_camera',
     cameraLabel: String(row.camera_label ?? 'Cámara en vivo'),
@@ -484,23 +495,33 @@ export class SupabaseStore implements DataStore {
 
   async createCompletion(input: CreateCompletionInput): Promise<CleaningCompletion> {
     const id = crypto.randomUUID();
-    const ext = input.contentType === 'image/webp' ? 'webp' : 'jpg';
-    const storagePath = `${input.householdId}/${input.weekKey}/${id}.${ext}`;
+    const photoPaths: string[] = [];
+    const photoUrls: string[] = [];
 
-    const { error: uploadError } = await this.client.storage
-      .from('cleaning-proofs')
-      .upload(storagePath, input.imageBuffer, {
-        contentType: input.contentType,
-        upsert: false,
-      });
+    await Promise.all(
+      input.images.map(async (img, idx) => {
+        const ext = img.contentType === 'image/webp' ? 'webp' : 'jpg';
+        const storagePath = `${input.householdId}/${input.weekKey}/${id}-${idx + 1}.${ext}`;
 
-    if (uploadError) {
-      throw new Error(`Error subiendo prueba a Storage: ${uploadError.message}`);
-    }
+        const { error: uploadError } = await this.client.storage
+          .from('cleaning-proofs')
+          .upload(storagePath, img.buffer, {
+            contentType: img.contentType,
+            upsert: false,
+          });
 
-    const { data: pubData } = this.client.storage
-      .from('cleaning-proofs')
-      .getPublicUrl(storagePath);
+        if (uploadError) {
+          throw new Error(`Error subiendo prueba a Storage: ${uploadError.message}`);
+        }
+
+        const { data: pubData } = this.client.storage
+          .from('cleaning-proofs')
+          .getPublicUrl(storagePath);
+
+        photoPaths[idx] = storagePath;
+        photoUrls[idx] = pubData.publicUrl;
+      }),
+    );
 
     const { data, error } = await this.client
       .from('cleaning_completions')
@@ -510,8 +531,10 @@ export class SupabaseStore implements DataStore {
         space_id: input.spaceId,
         roommate_id: input.roommateId,
         week_key: input.weekKey,
-        photo_path: storagePath,
-        photo_url: pubData.publicUrl,
+        photo_path: photoPaths[0],
+        photo_url: photoUrls[0],
+        photo_paths: photoPaths,
+        photo_urls: photoUrls,
         note: input.note,
         capture_method: 'live_camera',
         camera_label: input.cameraLabel,

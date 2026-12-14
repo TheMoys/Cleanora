@@ -2,16 +2,16 @@ import { NextResponse } from 'next/server';
 import { jsonError, requireSession } from '@/lib/api-helpers';
 import { getCycleStartDate, toLocalDateString } from '@/lib/rotation';
 import { getStore } from '@/lib/store';
+import type { CompletionImageInput } from '@/lib/store/types';
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_PHOTOS = 4;
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024; // 4 MB total (bajo el límite de Vercel)
 
 function detectSupportedImageMime(buf: Buffer): 'image/jpeg' | 'image/webp' | null {
   if (buf.length < 12) return null;
-  // JPEG magic bytes: FF D8 FF
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return 'image/jpeg';
   }
-  // WebP magic bytes: RIFF....WEBP
   if (
     buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buf.subarray(8, 12).toString('ascii') === 'WEBP'
@@ -41,21 +41,42 @@ export async function POST(request: Request) {
     const cameraLabel = String(formData.get('cameraLabel') ?? 'Cámara en vivo')
       .trim()
       .slice(0, 80);
-    const imageEntry = formData.get('image');
 
-    if (!challengeToken || !spaceId || !(imageEntry instanceof Blob)) {
+    const multiEntries = formData
+      .getAll('images')
+      .filter((entry): entry is File => entry instanceof Blob);
+    const singleFallback = formData.get('image');
+    const imageBlobs: Blob[] =
+      multiEntries.length > 0
+        ? multiEntries
+        : singleFallback instanceof Blob
+          ? [singleFallback]
+          : [];
+
+    if (!challengeToken || !spaceId || imageBlobs.length === 0) {
       return jsonError('Faltan datos obligatorios de la captura en vivo.', 400);
     }
 
-    if (imageEntry.size === 0 || imageEntry.size > MAX_IMAGE_BYTES) {
-      return jsonError('La imagen debe pesar entre 1 byte y 5 MB.', 400);
+    if (imageBlobs.length > MAX_PHOTOS) {
+      return jsonError(`Puedes subir como máximo ${MAX_PHOTOS} fotos por limpieza.`, 400);
     }
 
-    const arrayBuffer = await imageEntry.arrayBuffer();
-    const imageBuffer = Buffer.from(arrayBuffer);
-    const contentType = detectSupportedImageMime(imageBuffer);
-    if (!contentType) {
-      return jsonError('Formato de imagen no válido (solo JPEG o WebP de cámara).', 400);
+    let totalBytes = 0;
+    const images: CompletionImageInput[] = [];
+    for (const blob of imageBlobs) {
+      if (blob.size === 0) {
+        return jsonError('Una de las imágenes está vacía.', 400);
+      }
+      totalBytes += blob.size;
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        return jsonError('Las fotos superan el máximo conjunto de 4 MB.', 400);
+      }
+      const buffer = Buffer.from(await blob.arrayBuffer());
+      const contentType = detectSupportedImageMime(buffer);
+      if (!contentType) {
+        return jsonError('Formato de imagen no válido (solo JPEG o WebP de cámara).', 400);
+      }
+      images.push({ buffer, contentType });
     }
 
     const store = getStore();
@@ -88,8 +109,7 @@ export async function POST(request: Request) {
       note,
       cameraLabel: cameraLabel || 'Cámara en vivo',
       challengeToken,
-      imageBuffer,
-      contentType,
+      images,
     });
 
     return NextResponse.json({ completion }, { status: 201 });

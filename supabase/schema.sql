@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS cleaning_completions (
   week_key TEXT NOT NULL, -- Formato YYYY-MM-DD del inicio del ciclo semanal
   photo_path TEXT NOT NULL,
   photo_url TEXT NOT NULL,
+  photo_paths JSONB NOT NULL DEFAULT '[]'::jsonb,
+  photo_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
   note TEXT NOT NULL DEFAULT '',
   capture_method TEXT NOT NULL CHECK (capture_method = 'live_camera'),
   camera_label TEXT NOT NULL DEFAULT 'Cámara en vivo',

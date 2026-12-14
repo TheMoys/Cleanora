@@ -4,10 +4,11 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  Plus,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   SwitchCamera,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -27,6 +28,14 @@ interface ChallengeState {
   expiresAtMs: number;
 }
 
+interface CapturedPhoto {
+  id: string;
+  blob: Blob;
+  url: string;
+}
+
+const MAX_PHOTOS = 4;
+
 export function LiveCameraModal({
   space,
   currentUser,
@@ -36,6 +45,8 @@ export function LiveCameraModal({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const challengeRef = useRef<ChallengeState | null>(null);
+  const photosRef = useRef<CapturedPhoto[]>([]);
   const mountedRef = useRef(true);
 
   const [facingMode, setFacingMode] = useState<FacingMode>('environment');
@@ -45,9 +56,9 @@ export function LiveCameraModal({
   const [blockReason, setBlockReason] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [challenge, setChallenge] = useState<ChallengeState | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState<number>(90);
-  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(180);
+  const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [cameraLabel, setCameraLabel] = useState<string>('Cámara trasera');
   const [note, setNote] = useState('');
 
@@ -63,12 +74,13 @@ export function LiveCameraModal({
     }
   }, []);
 
-  const clearPreview = useCallback(() => {
-    setCapturedBlob(null);
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+  const clearAllPhotos = useCallback(() => {
+    for (const item of photosRef.current) {
+      URL.revokeObjectURL(item.url);
+    }
+    photosRef.current = [];
+    setPhotos([]);
+    setActiveIndex(0);
   }, []);
 
   const requestChallenge = useCallback(async (spaceId: string) => {
@@ -85,9 +97,14 @@ export function LiveCameraModal({
     if (!res.ok || !data.token || !data.expiresAt) {
       throw new Error(data.error || 'No se pudo obtener autorización de cámara.');
     }
-    const expiresAtMs = new Date(data.expiresAt).getTime();
-    setChallenge({ token: data.token, expiresAtMs });
-    setSecondsLeft(Math.max(0, Math.floor((expiresAtMs - Date.now()) / 1000)));
+    const nextChallenge = {
+      token: data.token,
+      expiresAtMs: new Date(data.expiresAt).getTime(),
+    };
+    challengeRef.current = nextChallenge;
+    setChallenge(nextChallenge);
+    setSecondsLeft(Math.max(0, Math.floor((nextChallenge.expiresAtMs - Date.now()) / 1000)));
+    return nextChallenge;
   }, []);
 
   const startCamera = useCallback(
@@ -185,7 +202,9 @@ export function LiveCameraModal({
       }
 
       try {
-        await requestChallenge(spaceId);
+        if (!challengeRef.current || challengeRef.current.expiresAtMs < Date.now() + 20_000) {
+          await requestChallenge(spaceId);
+        }
         if (mountedRef.current) {
           setStatus('live');
         }
@@ -205,7 +224,14 @@ export function LiveCameraModal({
     if (!space) return;
     const prevFocused = document.activeElement as HTMLElement | null;
     closeBtnRef.current?.focus();
-    void Promise.resolve().then(() => startCamera(facingMode, space.id));
+    challengeRef.current = null;
+    void Promise.resolve().then(() => {
+      if (!mountedRef.current) return;
+      setChallenge(null);
+      setNote('');
+      clearAllPhotos();
+      void startCamera(facingMode, space.id);
+    });
 
     const onVisibility = () => {
       if (document.hidden) {
@@ -215,7 +241,7 @@ export function LiveCameraModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         stopStream();
-        clearPreview();
+        clearAllPhotos();
         onClose();
       }
     };
@@ -227,7 +253,7 @@ export function LiveCameraModal({
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('keydown', onKeyDown);
       stopStream();
-      clearPreview();
+      clearAllPhotos();
       prevFocused?.focus?.();
     };
     // Solo reiniciamos al abrir un espacio diferente
@@ -254,6 +280,12 @@ export function LiveCameraModal({
 
   async function handleCapture() {
     if (!videoRef.current || !space) return;
+    if (photosRef.current.length >= MAX_PHOTOS) {
+      stopStream();
+      setStatus('preview');
+      return;
+    }
+
     const video = videoRef.current;
     const vw = video.videoWidth;
     const vh = video.videoHeight;
@@ -262,7 +294,7 @@ export function LiveCameraModal({
       return;
     }
 
-    if (!challenge || secondsLeft <= 0) {
+    if (!challengeRef.current || secondsLeft <= 0) {
       try {
         await requestChallenge(space.id);
       } catch (err) {
@@ -287,7 +319,7 @@ export function LiveCameraModal({
 
     ctx.drawImage(video, 0, 0, width, height);
 
-    // Banda inferior de verificación en vivo
+    const photoNumber = photosRef.current.length + 1;
     const barHeight = Math.max(36, Math.round(height * 0.065));
     ctx.fillStyle = 'rgba(15, 41, 38, 0.78)';
     ctx.fillRect(0, height - barHeight, width, barHeight);
@@ -302,7 +334,7 @@ export function LiveCameraModal({
       minute: '2-digit',
     }).format(new Date());
     ctx.fillText(
-      `Cleanora · ${space.name} · ${currentUser.name} · ${stampTime}`,
+      `Cleanora · ${space.name} · ${currentUser.name} · ${stampTime} · #${photoNumber}`,
       14,
       height - Math.round((barHeight - fontSize) / 2) - 2,
     );
@@ -313,29 +345,65 @@ export function LiveCameraModal({
           setErrorMsg('No se pudo generar la foto.');
           return;
         }
-        stopStream();
-        clearPreview();
-        setCapturedBlob(blob);
-        setPreviewUrl(URL.createObjectURL(blob));
-        setStatus('preview');
+        const newPhoto: CapturedPhoto = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          blob,
+          url: URL.createObjectURL(blob),
+        };
+        const nextPhotos = [...photosRef.current, newPhoto];
+        photosRef.current = nextPhotos;
+        setPhotos(nextPhotos);
+        setActiveIndex(nextPhotos.length - 1);
         setErrorMsg('');
+
+        if (nextPhotos.length >= MAX_PHOTOS) {
+          stopStream();
+          setStatus('preview');
+        }
       },
       'image/jpeg',
-      0.84,
+      0.8,
     );
   }
 
-  async function handleRetake() {
-    if (!space) return;
-    clearPreview();
-    setNote('');
+  function handleEnterPreview() {
+    if (photosRef.current.length === 0) return;
+    stopStream();
+    setActiveIndex(photosRef.current.length - 1);
+    setStatus('preview');
+  }
+
+  async function handleAddMorePhotos() {
+    if (!space || photosRef.current.length >= MAX_PHOTOS) return;
     await startCamera(facingMode, space.id);
   }
 
+  async function handleRemovePhoto(index: number) {
+    const target = photosRef.current[index];
+    if (!target) return;
+    URL.revokeObjectURL(target.url);
+    const nextPhotos = photosRef.current.filter((_, idx) => idx !== index);
+    photosRef.current = nextPhotos;
+    setPhotos(nextPhotos);
+
+    if (nextPhotos.length === 0) {
+      setActiveIndex(0);
+      if (status === 'preview' && space) {
+        await startCamera(facingMode, space.id);
+      }
+      return;
+    }
+
+    if (activeIndex >= nextPhotos.length) {
+      setActiveIndex(nextPhotos.length - 1);
+    }
+  }
+
   async function handleSubmit() {
-    if (!space || !capturedBlob || !challenge) return;
-    if (Date.now() > challenge.expiresAtMs) {
-      setErrorMsg('La captura superó el tiempo máximo de envío (90 s). Haz una foto nueva.');
+    const currentChallenge = challengeRef.current;
+    if (!space || photosRef.current.length === 0 || !currentChallenge) return;
+    if (Date.now() > currentChallenge.expiresAtMs) {
+      setErrorMsg('La sesión de cámara caducó. Renueva la sesión o vuelve a capturar.');
       return;
     }
 
@@ -343,8 +411,10 @@ export function LiveCameraModal({
     setErrorMsg('');
     try {
       const formData = new FormData();
-      formData.append('image', capturedBlob, 'live-capture.jpg');
-      formData.append('challengeToken', challenge.token);
+      photosRef.current.forEach((photo, idx) => {
+        formData.append('images', photo.blob, `live-capture-${idx + 1}.jpg`);
+      });
+      formData.append('challengeToken', currentChallenge.token);
       formData.append('spaceId', space.id);
       formData.append('captureMethod', 'live_camera');
       formData.append('cameraLabel', cameraLabel);
@@ -356,19 +426,21 @@ export function LiveCameraModal({
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setErrorMsg(data.error || 'No se pudo subir la foto.');
+        setErrorMsg(data.error || 'No se pudieron subir las fotos.');
         setStatus('preview');
         return;
       }
 
-      clearPreview();
+      clearAllPhotos();
       stopStream();
       onSubmitted();
     } catch {
-      setErrorMsg('Error de red al subir la foto. Reintenta.');
+      setErrorMsg('Error de red al subir las fotos. Reintenta.');
       setStatus('preview');
     }
   }
+
+  const activePhoto = photos[activeIndex] ?? photos[0] ?? null;
 
   return (
     <div
@@ -382,12 +454,15 @@ export function LiveCameraModal({
       <header className="px-4 py-3 border-b border-white/10">
         <div className="max-w-lg mx-auto w-full flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-200">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 Solo cámara en vivo
               </span>
-              {status === 'live' && (
+              <span className="text-xs font-semibold text-white/90 tabular-nums">
+                {photos.length}/{MAX_PHOTOS} fotos
+              </span>
+              {(status === 'live' || status === 'preview') && (
                 <span className="text-xs text-white/75 tabular-nums">{secondsLeft}s</span>
               )}
             </div>
@@ -410,7 +485,7 @@ export function LiveCameraModal({
               type="button"
               onClick={() => {
                 stopStream();
-                clearPreview();
+                clearAllPhotos();
                 onClose();
               }}
               aria-label="Cerrar cámara"
@@ -446,11 +521,11 @@ export function LiveCameraModal({
             </button>
           </div>
         ) : status === 'preview' || status === 'submitting' ? (
-          previewUrl && (
+          activePhoto && (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={previewUrl}
-              alt={`Vista previa de limpieza de ${space.name}`}
+              src={activePhoto.url}
+              alt={`Vista previa ${activeIndex + 1} de ${photos.length} de ${space.name}`}
               className="max-h-full max-w-full object-contain"
             />
           )
@@ -474,7 +549,7 @@ export function LiveCameraModal({
       </div>
 
       {/* Pie de controles */}
-      <footer className="px-4 py-4 bg-[var(--camera-bg)] border-t border-white/10 space-y-3">
+      <footer className="px-4 py-3.5 bg-[var(--camera-bg)] border-t border-white/10 space-y-3">
         {errorMsg && (
           <div
             role="alert"
@@ -484,9 +559,43 @@ export function LiveCameraModal({
           </div>
         )}
 
+        {/* Tira de miniaturas compartida entre live (>0 fotos) y preview */}
+        {photos.length > 0 && status !== 'blocked' && (
+          <div className="max-w-lg mx-auto flex items-center gap-2.5 overflow-x-auto pb-1">
+            {photos.map((photo, idx) => {
+              const isSelected = status !== 'live' && idx === activeIndex;
+              return (
+                <button
+                  key={photo.id}
+                  type="button"
+                  disabled={status === 'submitting'}
+                  onClick={() => {
+                    setActiveIndex(idx);
+                    if (status === 'live') {
+                      stopStream();
+                      setStatus('preview');
+                    }
+                  }}
+                  aria-label={`Revisar foto ${idx + 1} de ${photos.length}`}
+                  className={`h-14 w-14 rounded-xl overflow-hidden border-2 shrink-0 block cursor-pointer ${
+                    isSelected ? 'border-white' : 'border-white/35'
+                  }`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={photo.url}
+                    alt={`Captura ${idx + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {status === 'live' && (
-          <div className="flex flex-col items-center gap-3">
-            {secondsLeft <= 10 && (
+          <div className="max-w-lg mx-auto flex flex-col items-center gap-2.5">
+            {secondsLeft <= 20 && (
               <button
                 type="button"
                 onClick={() => requestChallenge(space.id)}
@@ -497,14 +606,38 @@ export function LiveCameraModal({
                   : `Quedan ${secondsLeft}s · Renovar tiempo`}
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleCapture}
-              aria-label="Hacer foto ahora"
-              className="h-18 w-18 rounded-full border-4 border-white bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] active:scale-95 flex items-center justify-center transition-transform cursor-pointer"
-            >
-              <Camera className="h-7 w-7 text-white" aria-hidden="true" />
-            </button>
+
+            <div className="w-full flex items-center justify-center gap-4">
+              <div className="w-28 flex justify-start">
+                {photos.length > 0 && (
+                  <span className="text-xs text-white/80">
+                    Máx. {MAX_PHOTOS} fotos
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCapture}
+                aria-label="Hacer foto ahora"
+                className="h-18 w-18 rounded-full border-4 border-white bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] active:scale-95 flex items-center justify-center transition-transform cursor-pointer shrink-0"
+              >
+                <Camera className="h-7 w-7 text-white" aria-hidden="true" />
+              </button>
+
+              <div className="w-28 flex justify-end">
+                {photos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleEnterPreview}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-white text-[var(--text-primary)] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    Listo ({photos.length})
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -525,24 +658,39 @@ export function LiveCameraModal({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="flex items-center gap-2.5">
+              {photos.length < MAX_PHOTOS && (
+                <button
+                  type="button"
+                  disabled={status === 'submitting'}
+                  onClick={handleAddMorePhotos}
+                  className="min-h-[48px] px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-sm inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Foto ({photos.length}/{MAX_PHOTOS})
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={status === 'submitting'}
-                onClick={handleRetake}
-                className="min-h-[48px] rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                onClick={() => void handleRemovePhoto(activeIndex)}
+                aria-label={`Borrar foto ${activeIndex + 1}`}
+                className="min-h-[48px] min-w-[48px] rounded-xl bg-white/15 hover:bg-red-500/35 text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
               >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Repetir
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
               </button>
+
               <button
                 type="button"
                 disabled={status === 'submitting'}
                 onClick={handleSubmit}
-                className="min-h-[48px] rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                className="flex-1 min-h-[48px] rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
-                {status === 'submitting' ? 'Guardando...' : 'Confirmar limpio'}
+                {status === 'submitting'
+                  ? 'Guardando...'
+                  : `Confirmar (${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'})`}
               </button>
             </div>
           </div>
