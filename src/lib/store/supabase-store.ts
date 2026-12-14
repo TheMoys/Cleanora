@@ -1,0 +1,575 @@
+import crypto from 'node:crypto';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { buildDefaultSeedData } from '@/lib/store/seed';
+import type { CreateCompletionInput, DataStore } from '@/lib/store/types';
+import type {
+  CameraChallenge,
+  CleaningCompletion,
+  Household,
+  Roommate,
+  Space,
+  SpaceIconKey,
+  SupplyCategory,
+  SupplyItem,
+  SupplyStatus,
+  SupplyUrgency,
+} from '@/types/domain';
+
+type Row = Record<string, unknown>;
+
+function mapHousehold(row: Row): Household {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    pinHash: String(row.pin_hash),
+    rotationDay: Number(row.rotation_day),
+    rotationOffset: Number(row.rotation_offset),
+    anchorDate: String(row.anchor_date),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapRoommate(row: Row): Roommate {
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    name: String(row.name),
+    avatarColor: String(row.avatar_color),
+    sortOrder: Number(row.sort_order),
+    active: Boolean(row.active),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapSpace(row: Row): Space {
+  const rawChecklist = Array.isArray(row.checklist) ? row.checklist : [];
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    name: String(row.name),
+    description: String(row.description ?? ''),
+    iconKey: (row.icon_key as SpaceIconKey) || 'sparkles',
+    checklist: rawChecklist.map((item) => String(item)),
+    sortOrder: Number(row.sort_order),
+    active: Boolean(row.active),
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapCompletion(row: Row): CleaningCompletion {
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    spaceId: String(row.space_id),
+    roommateId: String(row.roommate_id),
+    weekKey: String(row.week_key),
+    photoPath: String(row.photo_path),
+    photoUrl: String(row.photo_url),
+    note: String(row.note ?? ''),
+    captureMethod: 'live_camera',
+    cameraLabel: String(row.camera_label ?? 'Cámara en vivo'),
+    challengeToken: String(row.challenge_token),
+    completedAt: String(row.completed_at),
+  };
+}
+
+function mapSupply(row: Row): SupplyItem {
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    name: String(row.name),
+    category: (row.category as SupplyCategory) || 'General',
+    urgency: (row.urgency as SupplyUrgency) || 'normal',
+    status: (row.status as SupplyStatus) || 'missing',
+    addedByRoommateId: row.added_by_roommate_id ? String(row.added_by_roommate_id) : null,
+    boughtByRoommateId: row.bought_by_roommate_id ? String(row.bought_by_roommate_id) : null,
+    createdAt: String(row.created_at),
+    boughtAt: row.bought_at ? String(row.bought_at) : null,
+  };
+}
+
+export class SupabaseStore implements DataStore {
+  private client: SupabaseClient;
+
+  constructor(url: string, serviceRoleKey: string) {
+    this.client = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  getMode(): 'supabase' {
+    return 'supabase';
+  }
+
+  async ensureInitialized(): Promise<Household> {
+    const { data, error } = await this.client
+      .from('households')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .limit(1);
+
+    if (error) {
+      throw new Error(`Error consultando Supabase households: ${error.message}`);
+    }
+
+    if (data && data.length > 0) {
+      return mapHousehold(data[0] as Row);
+    }
+
+    const seed = buildDefaultSeedData();
+    const { error: hErr } = await this.client.from('households').insert({
+      id: seed.household.id,
+      name: seed.household.name,
+      pin_hash: seed.household.pinHash,
+      rotation_day: seed.household.rotationDay,
+      rotation_offset: seed.household.rotationOffset,
+      anchor_date: seed.household.anchorDate,
+    });
+    if (hErr) throw new Error(`Error creando household inicial: ${hErr.message}`);
+
+    const { error: rErr } = await this.client.from('roommates').insert(
+      seed.roommates.map((r) => ({
+        id: r.id,
+        household_id: r.householdId,
+        name: r.name,
+        avatar_color: r.avatarColor,
+        sort_order: r.sortOrder,
+        active: r.active,
+      })),
+    );
+    if (rErr) throw new Error(`Error creando roommates iniciales: ${rErr.message}`);
+
+    const { error: sErr } = await this.client.from('spaces').insert(
+      seed.spaces.map((s) => ({
+        id: s.id,
+        household_id: s.householdId,
+        name: s.name,
+        description: s.description,
+        icon_key: s.iconKey,
+        checklist: s.checklist,
+        sort_order: s.sortOrder,
+        active: s.active,
+      })),
+    );
+    if (sErr) throw new Error(`Error creando spaces iniciales: ${sErr.message}`);
+
+    const { error: supErr } = await this.client.from('supply_items').insert(
+      seed.supplies.map((item) => ({
+        id: item.id,
+        household_id: item.householdId,
+        name: item.name,
+        category: item.category,
+        urgency: item.urgency,
+        status: item.status,
+        added_by_roommate_id: item.addedByRoommateId,
+      })),
+    );
+    if (supErr) throw new Error(`Error creando supplies iniciales: ${supErr.message}`);
+
+    return seed.household;
+  }
+
+  async getHousehold(): Promise<Household> {
+    return this.ensureInitialized();
+  }
+
+  async updateHousehold(
+    householdId: string,
+    patch: {
+      name?: string;
+      rotationDay?: number;
+      rotationOffset?: number;
+      pinHash?: string;
+    },
+  ): Promise<Household> {
+    const updatePayload: Record<string, unknown> = {};
+    if (patch.name !== undefined) updatePayload.name = patch.name;
+    if (patch.rotationDay !== undefined) updatePayload.rotation_day = patch.rotationDay;
+    if (patch.rotationOffset !== undefined) updatePayload.rotation_offset = patch.rotationOffset;
+    if (patch.pinHash !== undefined) updatePayload.pin_hash = patch.pinHash;
+
+    const { data, error } = await this.client
+      .from('households')
+      .update(updatePayload)
+      .eq('id', householdId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || 'No se pudo actualizar el piso');
+    }
+    return mapHousehold(data as Row);
+  }
+
+  async listRoommates(householdId: string, includeInactive = false): Promise<Roommate[]> {
+    let query = this.client
+      .from('roommates')
+      .select('*')
+      .eq('household_id', householdId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true });
+
+    if (!includeInactive) {
+      query = query.eq('active', true);
+    }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapRoommate(row as Row));
+  }
+
+  async getRoommateById(id: string): Promise<Roommate | null> {
+    const { data, error } = await this.client
+      .from('roommates')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data ? mapRoommate(data as Row) : null;
+  }
+
+  async createRoommate(input: {
+    householdId: string;
+    name: string;
+    avatarColor: string;
+  }): Promise<Roommate> {
+    const existing = await this.listRoommates(input.householdId, true);
+    const maxOrder = existing.reduce((acc, r) => Math.max(acc, r.sortOrder), -1);
+
+    const { data, error } = await this.client
+      .from('roommates')
+      .insert({
+        household_id: input.householdId,
+        name: input.name,
+        avatar_color: input.avatarColor,
+        sort_order: maxOrder + 1,
+        active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'No se pudo crear el compañero');
+    return mapRoommate(data as Row);
+  }
+
+  async updateRoommate(
+    id: string,
+    patch: { name?: string; avatarColor?: string; sortOrder?: number; active?: boolean },
+  ): Promise<Roommate | null> {
+    const payload: Record<string, unknown> = {};
+    if (patch.name !== undefined) payload.name = patch.name;
+    if (patch.avatarColor !== undefined) payload.avatar_color = patch.avatarColor;
+    if (patch.sortOrder !== undefined) payload.sort_order = patch.sortOrder;
+    if (patch.active !== undefined) payload.active = patch.active;
+
+    const { data, error } = await this.client
+      .from('roommates')
+      .update(payload)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    return data ? mapRoommate(data as Row) : null;
+  }
+
+  async listSpaces(householdId: string, includeInactive = false): Promise<Space[]> {
+    let query = this.client
+      .from('spaces')
+      .select('*')
+      .eq('household_id', householdId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true });
+
+    if (!includeInactive) {
+      query = query.eq('active', true);
+    }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapSpace(row as Row));
+  }
+
+  async getSpaceById(id: string): Promise<Space | null> {
+    const { data, error } = await this.client
+      .from('spaces')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data ? mapSpace(data as Row) : null;
+  }
+
+  async createSpace(input: {
+    householdId: string;
+    name: string;
+    description: string;
+    iconKey: SpaceIconKey;
+    checklist: string[];
+  }): Promise<Space> {
+    const existing = await this.listSpaces(input.householdId, true);
+    const maxOrder = existing.reduce((acc, s) => Math.max(acc, s.sortOrder), -1);
+
+    const { data, error } = await this.client
+      .from('spaces')
+      .insert({
+        household_id: input.householdId,
+        name: input.name,
+        description: input.description,
+        icon_key: input.iconKey,
+        checklist: input.checklist,
+        sort_order: maxOrder + 1,
+        active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'No se pudo crear el espacio');
+    return mapSpace(data as Row);
+  }
+
+  async updateSpace(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      iconKey?: SpaceIconKey;
+      checklist?: string[];
+      sortOrder?: number;
+      active?: boolean;
+    },
+  ): Promise<Space | null> {
+    const payload: Record<string, unknown> = {};
+    if (patch.name !== undefined) payload.name = patch.name;
+    if (patch.description !== undefined) payload.description = patch.description;
+    if (patch.iconKey !== undefined) payload.icon_key = patch.iconKey;
+    if (patch.checklist !== undefined) payload.checklist = patch.checklist;
+    if (patch.sortOrder !== undefined) payload.sort_order = patch.sortOrder;
+    if (patch.active !== undefined) payload.active = patch.active;
+
+    const { data, error } = await this.client
+      .from('spaces')
+      .update(payload)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    return data ? mapSpace(data as Row) : null;
+  }
+
+  async createCameraChallenge(input: {
+    householdId: string;
+    roommateId: string;
+    spaceId: string;
+    ttlSeconds?: number;
+  }): Promise<CameraChallenge> {
+    const token = crypto.randomBytes(24).toString('base64url');
+    const now = Date.now();
+    const expiresAt = new Date(now + (input.ttlSeconds ?? 90) * 1000).toISOString();
+
+    const { data, error } = await this.client
+      .from('camera_challenges')
+      .insert({
+        token,
+        household_id: input.householdId,
+        roommate_id: input.roommateId,
+        space_id: input.spaceId,
+        expires_at: expiresAt,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'No se pudo crear reto de cámara');
+
+    const row = data as Row;
+    return {
+      token: String(row.token),
+      householdId: String(row.household_id),
+      roommateId: String(row.roommate_id),
+      spaceId: String(row.space_id),
+      createdAt: String(row.created_at),
+      expiresAt: String(row.expires_at),
+      usedAt: row.used_at ? String(row.used_at) : null,
+    };
+  }
+
+  async consumeCameraChallenge(input: {
+    token: string;
+    householdId: string;
+    roommateId: string;
+    spaceId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const nowIso = new Date().toISOString();
+    const { data: updated, error } = await this.client
+      .from('camera_challenges')
+      .update({ used_at: nowIso })
+      .eq('token', input.token)
+      .eq('household_id', input.householdId)
+      .eq('roommate_id', input.roommateId)
+      .eq('space_id', input.spaceId)
+      .is('used_at', null)
+      .gt('expires_at', nowIso)
+      .select('token');
+
+    if (error) {
+      return { ok: false, reason: error.message };
+    }
+    if (updated && updated.length > 0) {
+      return { ok: true };
+    }
+
+    const { data: existing } = await this.client
+      .from('camera_challenges')
+      .select('used_at, expires_at')
+      .eq('token', input.token)
+      .maybeSingle();
+
+    if (!existing) {
+      return { ok: false, reason: 'Token de cámara inválido o inexistente.' };
+    }
+    if ((existing as Row).used_at) {
+      return { ok: false, reason: 'Esta captura ya fue utilizada.' };
+    }
+    return { ok: false, reason: 'La sesión de cámara caducó o no corresponde a este espacio.' };
+  }
+
+  async createCompletion(input: CreateCompletionInput): Promise<CleaningCompletion> {
+    const id = crypto.randomUUID();
+    const ext = input.contentType === 'image/webp' ? 'webp' : 'jpg';
+    const storagePath = `${input.householdId}/${input.weekKey}/${id}.${ext}`;
+
+    const { error: uploadError } = await this.client.storage
+      .from('cleaning-proofs')
+      .upload(storagePath, input.imageBuffer, {
+        contentType: input.contentType,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw new Error(`Error subiendo prueba a Storage: ${uploadError.message}`);
+    }
+
+    const { data: pubData } = this.client.storage
+      .from('cleaning-proofs')
+      .getPublicUrl(storagePath);
+
+    const { data, error } = await this.client
+      .from('cleaning_completions')
+      .insert({
+        id,
+        household_id: input.householdId,
+        space_id: input.spaceId,
+        roommate_id: input.roommateId,
+        week_key: input.weekKey,
+        photo_path: storagePath,
+        photo_url: pubData.publicUrl,
+        note: input.note,
+        capture_method: 'live_camera',
+        camera_label: input.cameraLabel,
+        challenge_token: input.challengeToken,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || 'No se pudo guardar la limpieza');
+    }
+    return mapCompletion(data as Row);
+  }
+
+  async listCompletions(householdId: string, limit = 50): Promise<CleaningCompletion[]> {
+    const { data, error } = await this.client
+      .from('cleaning_completions')
+      .select('*')
+      .eq('household_id', householdId)
+      .order('completed_at', { ascending: false })
+      .limit(limit);
+
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapCompletion(row as Row));
+  }
+
+  async listCompletionsForWeek(householdId: string, weekKey: string): Promise<CleaningCompletion[]> {
+    const { data, error } = await this.client
+      .from('cleaning_completions')
+      .select('*')
+      .eq('household_id', householdId)
+      .eq('week_key', weekKey)
+      .order('completed_at', { ascending: false });
+
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapCompletion(row as Row));
+  }
+
+  async listSupplies(householdId: string): Promise<SupplyItem[]> {
+    const { data, error } = await this.client
+      .from('supply_items')
+      .select('*')
+      .eq('household_id', householdId)
+      .order('created_at', { ascending: false });
+
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapSupply(row as Row));
+  }
+
+  async createSupply(input: {
+    householdId: string;
+    name: string;
+    category: SupplyCategory;
+    urgency: SupplyUrgency;
+    addedByRoommateId: string;
+  }): Promise<SupplyItem> {
+    const { data, error } = await this.client
+      .from('supply_items')
+      .insert({
+        household_id: input.householdId,
+        name: input.name,
+        category: input.category,
+        urgency: input.urgency,
+        status: 'missing',
+        added_by_roommate_id: input.addedByRoommateId,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'No se pudo añadir el artículo');
+    return mapSupply(data as Row);
+  }
+
+  async updateSupply(
+    id: string,
+    patch: {
+      status?: SupplyStatus;
+      urgency?: SupplyUrgency;
+      boughtByRoommateId?: string | null;
+      boughtAt?: string | null;
+    },
+  ): Promise<SupplyItem | null> {
+    const payload: Record<string, unknown> = {};
+    if (patch.status !== undefined) payload.status = patch.status;
+    if (patch.urgency !== undefined) payload.urgency = patch.urgency;
+    if (patch.boughtByRoommateId !== undefined) payload.bought_by_roommate_id = patch.boughtByRoommateId;
+    if (patch.boughtAt !== undefined) payload.bought_at = patch.boughtAt;
+
+    const { data, error } = await this.client
+      .from('supply_items')
+      .update(payload)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    return data ? mapSupply(data as Row) : null;
+  }
+
+  async deleteSupply(id: string): Promise<boolean> {
+    const { error, count } = await this.client
+      .from('supply_items')
+      .delete({ count: 'exact' })
+      .eq('id', id);
+
+    if (error) throw new Error(error.message);
+    return (count ?? 0) > 0;
+  }
+}

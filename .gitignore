@@ -13,6 +13,9 @@
 # testing
 /coverage
 
+# local json store data
+/.data/
+
 # next.js
 /.next/
 /out/

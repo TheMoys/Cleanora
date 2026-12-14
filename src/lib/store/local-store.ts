@@ -1,0 +1,395 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { buildDefaultSeedData } from '@/lib/store/seed';
+import type { CreateCompletionInput, DataStore } from '@/lib/store/types';
+import type {
+  CameraChallenge,
+  CleaningCompletion,
+  Household,
+  Roommate,
+  Space,
+  SpaceIconKey,
+  SupplyCategory,
+  SupplyItem,
+  SupplyStatus,
+  SupplyUrgency,
+} from '@/types/domain';
+
+interface LocalDbSchema {
+  household: Household;
+  roommates: Roommate[];
+  spaces: Space[];
+  completions: CleaningCompletion[];
+  supplies: SupplyItem[];
+  challenges: CameraChallenge[];
+}
+
+const DATA_DIR = path.join(process.cwd(), '.data');
+const DB_FILE = path.join(DATA_DIR, 'cleanora.json');
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+
+let writeChain: Promise<unknown> = Promise.resolve();
+
+function serializeWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const next = writeChain.then(fn, fn);
+  writeChain = next.catch(() => {});
+  return next;
+}
+
+async function ensureDirs(): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(UPLOADS_DIR, { recursive: true });
+}
+
+async function readOrInitDb(): Promise<LocalDbSchema> {
+  await ensureDirs();
+  try {
+    const raw = await fs.readFile(DB_FILE, 'utf8');
+    return JSON.parse(raw) as LocalDbSchema;
+  } catch {
+    const seed = buildDefaultSeedData();
+    const initial: LocalDbSchema = {
+      household: seed.household,
+      roommates: seed.roommates,
+      spaces: seed.spaces,
+      completions: [],
+      supplies: seed.supplies,
+      challenges: [],
+    };
+    await writeDb(initial);
+    return initial;
+  }
+}
+
+async function writeDb(db: LocalDbSchema): Promise<void> {
+  await ensureDirs();
+  const tmpFile = `${DB_FILE}.${process.pid}.tmp`;
+  await fs.writeFile(tmpFile, JSON.stringify(db, null, 2), 'utf8');
+  await fs.rename(tmpFile, DB_FILE);
+}
+
+export class LocalJsonStore implements DataStore {
+  getMode(): 'local' {
+    return 'local';
+  }
+
+  async ensureInitialized(): Promise<Household> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      return db.household;
+    });
+  }
+
+  async getHousehold(): Promise<Household> {
+    const db = await readOrInitDb();
+    return db.household;
+  }
+
+  async updateHousehold(
+    householdId: string,
+    patch: {
+      name?: string;
+      rotationDay?: number;
+      rotationOffset?: number;
+      pinHash?: string;
+    },
+  ): Promise<Household> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      if (db.household.id !== householdId) {
+        throw new Error('Piso no encontrado');
+      }
+      db.household = {
+        ...db.household,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.rotationDay !== undefined ? { rotationDay: patch.rotationDay } : {}),
+        ...(patch.rotationOffset !== undefined ? { rotationOffset: patch.rotationOffset } : {}),
+        ...(patch.pinHash !== undefined ? { pinHash: patch.pinHash } : {}),
+      };
+      await writeDb(db);
+      return db.household;
+    });
+  }
+
+  async listRoommates(householdId: string, includeInactive = false): Promise<Roommate[]> {
+    const db = await readOrInitDb();
+    return db.roommates
+      .filter((r) => r.householdId === householdId && (includeInactive || r.active))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async getRoommateById(id: string): Promise<Roommate | null> {
+    const db = await readOrInitDb();
+    return db.roommates.find((r) => r.id === id) ?? null;
+  }
+
+  async createRoommate(input: {
+    householdId: string;
+    name: string;
+    avatarColor: string;
+  }): Promise<Roommate> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const maxOrder = db.roommates.reduce((acc, r) => Math.max(acc, r.sortOrder), -1);
+      const created: Roommate = {
+        id: crypto.randomUUID(),
+        householdId: input.householdId,
+        name: input.name,
+        avatarColor: input.avatarColor,
+        sortOrder: maxOrder + 1,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+      db.roommates.push(created);
+      await writeDb(db);
+      return created;
+    });
+  }
+
+  async updateRoommate(
+    id: string,
+    patch: { name?: string; avatarColor?: string; sortOrder?: number; active?: boolean },
+  ): Promise<Roommate | null> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const idx = db.roommates.findIndex((r) => r.id === id);
+      if (idx === -1) return null;
+      db.roommates[idx] = { ...db.roommates[idx], ...patch };
+      await writeDb(db);
+      return db.roommates[idx];
+    });
+  }
+
+  async listSpaces(householdId: string, includeInactive = false): Promise<Space[]> {
+    const db = await readOrInitDb();
+    return db.spaces
+      .filter((s) => s.householdId === householdId && (includeInactive || s.active))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async getSpaceById(id: string): Promise<Space | null> {
+    const db = await readOrInitDb();
+    return db.spaces.find((s) => s.id === id) ?? null;
+  }
+
+  async createSpace(input: {
+    householdId: string;
+    name: string;
+    description: string;
+    iconKey: SpaceIconKey;
+    checklist: string[];
+  }): Promise<Space> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const maxOrder = db.spaces.reduce((acc, s) => Math.max(acc, s.sortOrder), -1);
+      const created: Space = {
+        id: crypto.randomUUID(),
+        householdId: input.householdId,
+        name: input.name,
+        description: input.description,
+        iconKey: input.iconKey,
+        checklist: input.checklist,
+        sortOrder: maxOrder + 1,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+      db.spaces.push(created);
+      await writeDb(db);
+      return created;
+    });
+  }
+
+  async updateSpace(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      iconKey?: SpaceIconKey;
+      checklist?: string[];
+      sortOrder?: number;
+      active?: boolean;
+    },
+  ): Promise<Space | null> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const idx = db.spaces.findIndex((s) => s.id === id);
+      if (idx === -1) return null;
+      db.spaces[idx] = { ...db.spaces[idx], ...patch };
+      await writeDb(db);
+      return db.spaces[idx];
+    });
+  }
+
+  async createCameraChallenge(input: {
+    householdId: string;
+    roommateId: string;
+    spaceId: string;
+    ttlSeconds?: number;
+  }): Promise<CameraChallenge> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const now = Date.now();
+      const ttl = (input.ttlSeconds ?? 90) * 1000;
+      const challenge: CameraChallenge = {
+        token: crypto.randomBytes(24).toString('base64url'),
+        householdId: input.householdId,
+        roommateId: input.roommateId,
+        spaceId: input.spaceId,
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + ttl).toISOString(),
+        usedAt: null,
+      };
+      // Purgar retos caducados antiguos
+      db.challenges = db.challenges
+        .filter((c) => new Date(c.expiresAt).getTime() > now - 300_000)
+        .concat(challenge);
+      await writeDb(db);
+      return challenge;
+    });
+  }
+
+  async consumeCameraChallenge(input: {
+    token: string;
+    householdId: string;
+    roommateId: string;
+    spaceId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string }> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const idx = db.challenges.findIndex((c) => c.token === input.token);
+      if (idx === -1) {
+        return { ok: false, reason: 'Token de cámara inválido o inexistente.' };
+      }
+      const challenge = db.challenges[idx];
+      if (challenge.usedAt) {
+        return { ok: false, reason: 'Esta captura ya fue utilizada.' };
+      }
+      if (
+        challenge.householdId !== input.householdId ||
+        challenge.roommateId !== input.roommateId ||
+        challenge.spaceId !== input.spaceId
+      ) {
+        return { ok: false, reason: 'El token de cámara no corresponde a este usuario o espacio.' };
+      }
+      if (new Date(challenge.expiresAt).getTime() < Date.now()) {
+        return { ok: false, reason: 'La sesión de cámara caducó. Haz una foto nueva.' };
+      }
+      db.challenges[idx] = { ...challenge, usedAt: new Date().toISOString() };
+      await writeDb(db);
+      return { ok: true };
+    });
+  }
+
+  async createCompletion(input: CreateCompletionInput): Promise<CleaningCompletion> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const ext = input.contentType === 'image/webp' ? 'webp' : 'jpg';
+      const id = crypto.randomUUID();
+      const filename = `${id}.${ext}`;
+      await ensureDirs();
+      await fs.writeFile(path.join(UPLOADS_DIR, filename), input.imageBuffer);
+
+      const completion: CleaningCompletion = {
+        id,
+        householdId: input.householdId,
+        spaceId: input.spaceId,
+        roommateId: input.roommateId,
+        weekKey: input.weekKey,
+        photoPath: filename,
+        photoUrl: `/api/uploads/${filename}`,
+        note: input.note,
+        captureMethod: 'live_camera',
+        cameraLabel: input.cameraLabel,
+        challengeToken: input.challengeToken,
+        completedAt: new Date().toISOString(),
+      };
+      db.completions.unshift(completion);
+      await writeDb(db);
+      return completion;
+    });
+  }
+
+  async listCompletions(householdId: string, limit = 50): Promise<CleaningCompletion[]> {
+    const db = await readOrInitDb();
+    return db.completions
+      .filter((c) => c.householdId === householdId)
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+      .slice(0, limit);
+  }
+
+  async listCompletionsForWeek(householdId: string, weekKey: string): Promise<CleaningCompletion[]> {
+    const db = await readOrInitDb();
+    return db.completions
+      .filter((c) => c.householdId === householdId && c.weekKey === weekKey)
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+  }
+
+  async listSupplies(householdId: string): Promise<SupplyItem[]> {
+    const db = await readOrInitDb();
+    return db.supplies
+      .filter((item) => item.householdId === householdId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async createSupply(input: {
+    householdId: string;
+    name: string;
+    category: SupplyCategory;
+    urgency: SupplyUrgency;
+    addedByRoommateId: string;
+  }): Promise<SupplyItem> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const item: SupplyItem = {
+        id: crypto.randomUUID(),
+        householdId: input.householdId,
+        name: input.name,
+        category: input.category,
+        urgency: input.urgency,
+        status: 'missing',
+        addedByRoommateId: input.addedByRoommateId,
+        boughtByRoommateId: null,
+        createdAt: new Date().toISOString(),
+        boughtAt: null,
+      };
+      db.supplies.unshift(item);
+      await writeDb(db);
+      return item;
+    });
+  }
+
+  async updateSupply(
+    id: string,
+    patch: {
+      status?: SupplyStatus;
+      urgency?: SupplyUrgency;
+      boughtByRoommateId?: string | null;
+      boughtAt?: string | null;
+    },
+  ): Promise<SupplyItem | null> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const idx = db.supplies.findIndex((s) => s.id === id);
+      if (idx === -1) return null;
+      db.supplies[idx] = { ...db.supplies[idx], ...patch };
+      await writeDb(db);
+      return db.supplies[idx];
+    });
+  }
+
+  async deleteSupply(id: string): Promise<boolean> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const prevLen = db.supplies.length;
+      db.supplies = db.supplies.filter((s) => s.id !== id);
+      if (db.supplies.length === prevLen) return false;
+      await writeDb(db);
+      return true;
+    });
+  }
+}
+
+export function getLocalUploadPath(filename: string): string {
+  return path.join(UPLOADS_DIR, filename);
+}

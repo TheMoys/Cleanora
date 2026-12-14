@@ -1,36 +1,64 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Cleanora
 
-## Getting Started
+PWA móvil-first (iOS y Android) para gestionar turnos rotativos de limpieza del piso, lista compartida de artículos faltantes y verificación fotográfica **exclusivamente con cámara en vivo** (galería bloqueada).
 
-First, run the development server:
+## Características principales
+
+- **Rotación semanal automática**: reparte los espacios comunes entre los compañeros activos cada semana según el día de rotación configurado, mostrando la semana actual y la siguiente.
+- **Cámara en vivo obligatoria (sin galería)**:
+  - Sin `<input type="file">` en toda la aplicación.
+  - Captura directa desde `navigator.mediaDevices.getUserMedia` en un visor en tiempo real (`<video playsInline muted autoPlay>` + `<canvas>`).
+  - Token efímero de servidor (`POST /api/camera-challenge`, válido 90 s, de un solo uso) y sello de fecha/hora en servidor al confirmar la limpieza.
+- **Artículos de limpieza faltantes**: añadir productos con categoría y urgencia, chips rápidos de 1 toque, marcar como comprado y volver a pedir.
+- **Historial de pruebas**: galería cronológica filtrable por espacio con fecha, autor y nota opcional.
+- **Acceso rápido del piso**: selector de compañero + PIN compartido del piso (PIN inicial por defecto: `1234`).
+
+---
+
+## Ejecutar en local (modo demo inmediato)
+
+No necesitas configurar base de datos externa para probarla en tu equipo: si no hay credenciales de Supabase, usa almacenamiento local automático en `.data/`.
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Abre [http://localhost:3000](http://localhost:3000) y entra con cualquier compañero usando el PIN inicial **`1234`** (puedes cambiarlo desde la pestaña **Piso**).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+> **Nota sobre iOS y Android**: los navegadores móviles solo permiten abrir la cámara (`getUserMedia`) desde **HTTPS** o `localhost`. Para usarla desde los móviles del piso, despliégala en Vercel (o similar con HTTPS gratuito).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## Conectar Supabase (producción)
 
-To learn more about Next.js, take a look at the following resources:
+1. Crea un proyecto gratuito en [Supabase](https://supabase.com).
+2. Abre el **SQL Editor** de Supabase y ejecuta el contenido de [`supabase/schema.sql`](./supabase/schema.sql). Esto crea las tablas y el bucket público `cleaning-proofs`.
+3. Copia `.env.example` a `.env.local` (o configura las variables en Vercel):
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://tu-proyecto.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=tu-anon-key
+SUPABASE_SERVICE_ROLE_KEY=tu-service-role-key
+SESSION_SECRET=una-cadena-larga-y-aleatoria
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Al arrancar por primera vez contra Supabase, la app crea el piso inicial de ejemplo con PIN `1234`, que puedes personalizar directamente desde la pestaña **Piso**.
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Desplegar e instalar en iPhone y Android
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Sube el proyecto a GitHub y despliégalo en **Vercel** añadiendo las variables de entorno anteriores.
+2. Abre la URL HTTPS resultante en el móvil:
+   - **iOS (Safari)**: pulsa **Compartir** → **Añadir a pantalla de inicio**.
+   - **Android (Chrome)**: pulsa el menú **(⋮)** → **Instalar aplicación**.
+
+---
+
+## Scripts disponibles
+
+- `npm run dev` — Servidor de desarrollo
+- `npm run build` — Compilación de producción
+- `npm run start` — Servidor de producción
+- `node --experimental-strip-types --test src/lib/rotation.test.ts` — Pruebas unitarias de rotación semanal

@@ -1,0 +1,108 @@
+import type {
+  CameraChallenge,
+  CleaningCompletion,
+  Household,
+  Roommate,
+  Space,
+  SpaceIconKey,
+  SupplyCategory,
+  SupplyItem,
+  SupplyStatus,
+  SupplyUrgency,
+} from '@/types/domain';
+
+export interface CreateCompletionInput {
+  householdId: string;
+  spaceId: string;
+  roommateId: string;
+  weekKey: string;
+  note: string;
+  cameraLabel: string;
+  challengeToken: string;
+  imageBuffer: Buffer;
+  contentType: 'image/jpeg' | 'image/webp';
+}
+
+export interface DataStore {
+  getMode(): 'supabase' | 'local';
+  ensureInitialized(): Promise<Household>;
+  getHousehold(): Promise<Household>;
+  updateHousehold(
+    householdId: string,
+    patch: {
+      name?: string;
+      rotationDay?: number;
+      rotationOffset?: number;
+      pinHash?: string;
+    },
+  ): Promise<Household>;
+
+  listRoommates(householdId: string, includeInactive?: boolean): Promise<Roommate[]>;
+  getRoommateById(id: string): Promise<Roommate | null>;
+  createRoommate(input: {
+    householdId: string;
+    name: string;
+    avatarColor: string;
+  }): Promise<Roommate>;
+  updateRoommate(
+    id: string,
+    patch: { name?: string; avatarColor?: string; sortOrder?: number; active?: boolean },
+  ): Promise<Roommate | null>;
+
+  listSpaces(householdId: string, includeInactive?: boolean): Promise<Space[]>;
+  getSpaceById(id: string): Promise<Space | null>;
+  createSpace(input: {
+    householdId: string;
+    name: string;
+    description: string;
+    iconKey: SpaceIconKey;
+    checklist: string[];
+  }): Promise<Space>;
+  updateSpace(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      iconKey?: SpaceIconKey;
+      checklist?: string[];
+      sortOrder?: number;
+      active?: boolean;
+    },
+  ): Promise<Space | null>;
+
+  createCameraChallenge(input: {
+    householdId: string;
+    roommateId: string;
+    spaceId: string;
+    ttlSeconds?: number;
+  }): Promise<CameraChallenge>;
+  consumeCameraChallenge(input: {
+    token: string;
+    householdId: string;
+    roommateId: string;
+    spaceId: string;
+  }): Promise<{ ok: true } | { ok: false; reason: string }>;
+
+  createCompletion(input: CreateCompletionInput): Promise<CleaningCompletion>;
+  listCompletions(householdId: string, limit?: number): Promise<CleaningCompletion[]>;
+  listCompletionsForWeek(householdId: string, weekKey: string): Promise<CleaningCompletion[]>;
+
+  listSupplies(householdId: string): Promise<SupplyItem[]>;
+  createSupply(input: {
+    householdId: string;
+    name: string;
+    category: SupplyCategory;
+    urgency: SupplyUrgency;
+    addedByRoommateId: string;
+  }): Promise<SupplyItem>;
+  updateSupply(
+    id: string,
+    patch: {
+      status?: SupplyStatus;
+      urgency?: SupplyUrgency;
+      boughtByRoommateId?: string | null;
+      boughtAt?: string | null;
+    },
+  ): Promise<SupplyItem | null>;
+  deleteSupply(id: string): Promise<boolean>;
+}
