@@ -38,6 +38,11 @@ function serializeWrite<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function ensureDirs(): Promise<void> {
+  if (process.env.VERCEL) {
+    throw new Error(
+      'Faltan NEXT_PUBLIC_SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en Vercel (recuerda hacer Redeploy tras guardarlas).',
+    );
+  }
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
 }

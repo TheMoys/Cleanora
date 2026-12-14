@@ -1,9 +1,11 @@
 'use client';
 
 import {
+  AlertTriangle,
   CalendarCheck2,
   Camera,
   History,
+  RefreshCw,
   Settings2,
   ShoppingBasket,
 } from 'lucide-react';
@@ -32,7 +34,8 @@ interface PublicBootInfo {
 }
 
 export function AppShell() {
-  const [bootState, setBootState] = useState<'loading' | 'login' | 'ready'>('loading');
+  const [bootState, setBootState] = useState<'loading' | 'login' | 'ready' | 'error'>('loading');
+  const [bootError, setBootError] = useState('');
   const [publicInfo, setPublicInfo] = useState<PublicBootInfo | null>(null);
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('turns');
@@ -51,6 +54,7 @@ export function AppShell() {
   }, [toast]);
 
   const loadApp = useCallback(async () => {
+    setBootError('');
     try {
       const dashRes = await fetch('/api/dashboard', { cache: 'no-store' });
       if (dashRes.ok) {
@@ -66,11 +70,23 @@ export function AppShell() {
         setPublicInfo(pub);
         setDashboard(null);
         setBootState('login');
+        return;
       }
+
+      let message = 'No se pudo iniciar la aplicación.';
+      try {
+        const errJson = (await pubRes.json()) as { error?: string; detail?: string };
+        message = [errJson.error, errJson.detail].filter(Boolean).join(' — ') || message;
+      } catch {
+        // Sin cuerpo JSON
+      }
+      setBootError(message);
+      setBootState('error');
     } catch {
-      notify('Error cargando datos del piso.');
+      setBootError('Error de conexión con el servidor.');
+      setBootState('error');
     }
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadApp());
@@ -106,6 +122,38 @@ export function AppShell() {
           Cargando Cleanora...
         </p>
       </div>
+    );
+  }
+
+  if (bootState === 'error') {
+    return (
+      <main className="min-h-dvh bg-[var(--bg-canvas)] flex items-center justify-center p-4">
+        <div
+          role="alert"
+          className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 text-center space-y-4 shadow-sm"
+        >
+          <div className="h-12 w-12 rounded-2xl bg-[var(--danger-soft)] text-[var(--danger)] flex items-center justify-center mx-auto">
+            <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold text-[var(--text-primary)]">
+              No se pudo cargar el piso
+            </h1>
+            <p className="text-sm text-[var(--text-secondary)] break-words">{bootError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setBootState('loading');
+              void loadApp();
+            }}
+            className="w-full min-h-[44px] rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] active:scale-[0.99] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            Reintentar
+          </button>
+        </div>
+      </main>
     );
   }
 

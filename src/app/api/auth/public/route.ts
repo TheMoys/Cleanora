@@ -24,7 +24,11 @@ export async function GET() {
   } catch (error) {
     console.error('Error in GET /api/auth/public:', error);
     return NextResponse.json(
-      { error: 'No se pudo cargar la información del piso.' },
+      {
+        error: 'No se pudo cargar la información del piso.',
+        detail: error instanceof Error ? error.message : 'Error desconocido',
+        storageMode: getStorageMode(),
+      },
       { status: 500 },
     );
   }
