@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { jsonError, requireSession } from '@/lib/api-helpers';
+import { jsonError, normalizeAdminList, requireAdmin } from '@/lib/api-helpers';
 import { getStore } from '@/lib/store';
 
 export async function PATCH(
@@ -7,7 +7,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requireSession();
+    const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
     const { id } = await context.params;
@@ -15,6 +15,8 @@ export async function PATCH(
       name?: string;
       avatarColor?: string;
       sortOrder?: number;
+      isAdmin?: boolean;
+      inRotation?: boolean;
       active?: boolean;
     };
 
@@ -24,10 +26,24 @@ export async function PATCH(
       return jsonError('Compañero no encontrado.', 404);
     }
 
+    if (body.name !== undefined && (body.name.trim().length < 2 || body.name.trim().length > 35)) {
+      return jsonError('El nombre debe tener entre 2 y 35 caracteres.', 400);
+    }
+
+    if (body.isAdmin === false) {
+      const activeList = normalizeAdminList(await store.listRoommates(auth.household.id, false));
+      const otherAdmins = activeList.filter((r) => r.id !== id && r.isAdmin);
+      if (otherAdmins.length === 0) {
+        return jsonError('Debe quedar al menos un administrador activo en el piso.', 400);
+      }
+    }
+
     const updated = await store.updateRoommate(id, {
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),
       ...(body.avatarColor !== undefined ? { avatarColor: body.avatarColor } : {}),
       ...(body.sortOrder !== undefined ? { sortOrder: body.sortOrder } : {}),
+      ...(body.isAdmin !== undefined ? { isAdmin: body.isAdmin } : {}),
+      ...(body.inRotation !== undefined ? { inRotation: body.inRotation } : {}),
       ...(body.active !== undefined ? { active: body.active } : {}),
     });
 
@@ -43,7 +59,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requireSession();
+    const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
     const { id } = await context.params;

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { jsonError, requireSession } from '@/lib/api-helpers';
+import { jsonError, requireAdmin } from '@/lib/api-helpers';
 import { getStore } from '@/lib/store';
 import type { SpaceIconKey } from '@/types/domain';
 
@@ -16,7 +16,7 @@ const VALID_ICONS: SpaceIconKey[] = [
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireSession();
+    const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
     const body = (await request.json()) as {

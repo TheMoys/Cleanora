@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { jsonError, requireSession } from '@/lib/api-helpers';
+import { jsonError, requireAdmin } from '@/lib/api-helpers';
 import { getStore } from '@/lib/store';
 import { AVATAR_PALETTE } from '@/lib/store/seed';
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireSession();
+    const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
     const body = (await request.json()) as { name?: string; avatarColor?: string };

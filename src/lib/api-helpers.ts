@@ -37,3 +37,30 @@ export async function requireSession(): Promise<
 
   return { ok: true, session, roommate, household };
 }
+
+export function normalizeAdminList(roommates: Roommate[]): Roommate[] {
+  if (roommates.length === 0 || roommates.some((r) => r.isAdmin)) {
+    return roommates;
+  }
+  return roommates.map((r, idx) => (idx === 0 ? { ...r, isAdmin: true } : r));
+}
+
+export async function requireAdmin(): Promise<
+  | { ok: true; session: SessionUser; roommate: Roommate; household: Household }
+  | { ok: false; response: NextResponse }
+> {
+  const auth = await requireSession();
+  if (!auth.ok) return auth;
+
+  const store = getStore();
+  const active = normalizeAdminList(await store.listRoommates(auth.household.id, false));
+  const resolved = active.find((r) => r.id === auth.roommate.id);
+  if (!resolved?.isAdmin) {
+    return {
+      ok: false,
+      response: jsonError('Solo el administrador del piso puede hacer este cambio.', 403),
+    };
+  }
+
+  return { ...auth, roommate: resolved };
+}

@@ -1,14 +1,25 @@
 import { NextResponse } from 'next/server';
-import { jsonError, requireSession } from '@/lib/api-helpers';
+import { jsonError, requireAdmin } from '@/lib/api-helpers';
 import { getStore } from '@/lib/store';
 import type { SpaceIconKey } from '@/types/domain';
+
+const VALID_ICONS: SpaceIconKey[] = [
+  'utensils',
+  'bath',
+  'sofa',
+  'trash',
+  'door',
+  'sparkles',
+  'washer',
+  'sun',
+];
 
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requireSession();
+    const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
     const { id } = await context.params;
@@ -27,11 +38,29 @@ export async function PATCH(
       return jsonError('Espacio no encontrado.', 404);
     }
 
+    if (body.name !== undefined) {
+      const trimmed = body.name.trim();
+      if (trimmed.length < 2 || trimmed.length > 45) {
+        return jsonError('El nombre del espacio debe tener entre 2 y 45 caracteres.', 400);
+      }
+    }
+
     const updated = await store.updateSpace(id, {
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),
-      ...(body.description !== undefined ? { description: body.description.trim() } : {}),
-      ...(body.iconKey !== undefined ? { iconKey: body.iconKey } : {}),
-      ...(body.checklist !== undefined ? { checklist: body.checklist } : {}),
+      ...(body.description !== undefined
+        ? { description: body.description.trim().slice(0, 100) }
+        : {}),
+      ...(body.iconKey !== undefined && VALID_ICONS.includes(body.iconKey)
+        ? { iconKey: body.iconKey }
+        : {}),
+      ...(body.checklist !== undefined && Array.isArray(body.checklist)
+        ? {
+            checklist: body.checklist
+              .map((item) => String(item).trim())
+              .filter(Boolean)
+              .slice(0, 10),
+          }
+        : {}),
       ...(body.sortOrder !== undefined ? { sortOrder: body.sortOrder } : {}),
       ...(body.active !== undefined ? { active: body.active } : {}),
     });
@@ -48,7 +77,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requireSession();
+    const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
     const { id } = await context.params;

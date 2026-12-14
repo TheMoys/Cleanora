@@ -13,6 +13,7 @@ import type {
   SupplyItem,
   SupplyStatus,
   SupplyUrgency,
+  WeeklyOverride,
 } from '@/types/domain';
 
 type Row = Record<string, unknown>;
@@ -36,8 +37,22 @@ function mapRoommate(row: Row): Roommate {
     name: String(row.name),
     avatarColor: String(row.avatar_color),
     sortOrder: Number(row.sort_order),
+    isAdmin: row.is_admin === undefined ? false : Boolean(row.is_admin),
+    inRotation: row.in_rotation === undefined ? true : Boolean(row.in_rotation),
     active: Boolean(row.active),
     createdAt: String(row.created_at),
+  };
+}
+
+function mapWeeklyOverride(row: Row): WeeklyOverride {
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    weekKey: String(row.week_key),
+    spaceId: String(row.space_id),
+    roommateId: row.roommate_id ? String(row.roommate_id) : null,
+    updatedByRoommateId: row.updated_by_roommate_id ? String(row.updated_by_roommate_id) : null,
+    updatedAt: String(row.updated_at),
   };
 }
 
@@ -134,6 +149,8 @@ export class SupabaseStore implements DataStore {
         name: r.name,
         avatar_color: r.avatarColor,
         sort_order: r.sortOrder,
+        is_admin: r.isAdmin,
+        in_rotation: r.inRotation,
         active: r.active,
       })),
     );
@@ -232,6 +249,8 @@ export class SupabaseStore implements DataStore {
     householdId: string;
     name: string;
     avatarColor: string;
+    isAdmin?: boolean;
+    inRotation?: boolean;
   }): Promise<Roommate> {
     const existing = await this.listRoommates(input.householdId, true);
     const maxOrder = existing.reduce((acc, r) => Math.max(acc, r.sortOrder), -1);
@@ -243,6 +262,8 @@ export class SupabaseStore implements DataStore {
         name: input.name,
         avatar_color: input.avatarColor,
         sort_order: maxOrder + 1,
+        is_admin: input.isAdmin ?? false,
+        in_rotation: input.inRotation ?? true,
         active: true,
       })
       .select('*')
@@ -254,12 +275,21 @@ export class SupabaseStore implements DataStore {
 
   async updateRoommate(
     id: string,
-    patch: { name?: string; avatarColor?: string; sortOrder?: number; active?: boolean },
+    patch: {
+      name?: string;
+      avatarColor?: string;
+      sortOrder?: number;
+      isAdmin?: boolean;
+      inRotation?: boolean;
+      active?: boolean;
+    },
   ): Promise<Roommate | null> {
     const payload: Record<string, unknown> = {};
     if (patch.name !== undefined) payload.name = patch.name;
     if (patch.avatarColor !== undefined) payload.avatar_color = patch.avatarColor;
     if (patch.sortOrder !== undefined) payload.sort_order = patch.sortOrder;
+    if (patch.isAdmin !== undefined) payload.is_admin = patch.isAdmin;
+    if (patch.inRotation !== undefined) payload.in_rotation = patch.inRotation;
     if (patch.active !== undefined) payload.active = patch.active;
 
     const { data, error } = await this.client
@@ -271,6 +301,24 @@ export class SupabaseStore implements DataStore {
 
     if (error) throw new Error(error.message);
     return data ? mapRoommate(data as Row) : null;
+  }
+
+  async reorderRoommates(householdId: string, orderedIds: string[]): Promise<Roommate[]> {
+    const current = await this.listRoommates(householdId, false);
+    const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+    let tail = orderedIds.length;
+    await Promise.all(
+      current.map((r) => {
+        const nextOrder = orderMap.get(r.id);
+        const sortOrder = nextOrder !== undefined ? nextOrder : tail++;
+        return this.client
+          .from('roommates')
+          .update({ sort_order: sortOrder })
+          .eq('id', r.id)
+          .eq('household_id', householdId);
+      }),
+    );
+    return this.listRoommates(householdId, false);
   }
 
   async listSpaces(householdId: string, includeInactive = false): Promise<Space[]> {
@@ -571,5 +619,83 @@ export class SupabaseStore implements DataStore {
 
     if (error) throw new Error(error.message);
     return (count ?? 0) > 0;
+  }
+
+  async reorderSpaces(householdId: string, orderedIds: string[]): Promise<Space[]> {
+    const current = await this.listSpaces(householdId, false);
+    const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+    let tail = orderedIds.length;
+    await Promise.all(
+      current.map((s) => {
+        const nextOrder = orderMap.get(s.id);
+        const sortOrder = nextOrder !== undefined ? nextOrder : tail++;
+        return this.client
+          .from('spaces')
+          .update({ sort_order: sortOrder })
+          .eq('id', s.id)
+          .eq('household_id', householdId);
+      }),
+    );
+    return this.listSpaces(householdId, false);
+  }
+
+  async listWeeklyOverrides(householdId: string, weekKey: string): Promise<WeeklyOverride[]> {
+    const { data, error } = await this.client
+      .from('weekly_overrides')
+      .select('*')
+      .eq('household_id', householdId)
+      .eq('week_key', weekKey);
+
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row) => mapWeeklyOverride(row as Row));
+  }
+
+  async upsertWeeklyOverride(input: {
+    householdId: string;
+    weekKey: string;
+    spaceId: string;
+    roommateId: string | null;
+    updatedByRoommateId: string;
+  }): Promise<WeeklyOverride> {
+    const nowIso = new Date().toISOString();
+    const { data, error } = await this.client
+      .from('weekly_overrides')
+      .upsert(
+        {
+          household_id: input.householdId,
+          week_key: input.weekKey,
+          space_id: input.spaceId,
+          roommate_id: input.roommateId,
+          updated_by_roommate_id: input.updatedByRoommateId,
+          updated_at: nowIso,
+        },
+        { onConflict: 'household_id,week_key,space_id' },
+      )
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || 'No se pudo guardar la asignación manual');
+    }
+    return mapWeeklyOverride(data as Row);
+  }
+
+  async clearWeeklyOverride(
+    householdId: string,
+    weekKey: string,
+    spaceId?: string,
+  ): Promise<void> {
+    let query = this.client
+      .from('weekly_overrides')
+      .delete()
+      .eq('household_id', householdId)
+      .eq('week_key', weekKey);
+
+    if (spaceId) {
+      query = query.eq('space_id', spaceId);
+    }
+
+    const { error } = await query;
+    if (error) throw new Error(error.message);
   }
 }

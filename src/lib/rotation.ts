@@ -1,4 +1,10 @@
-import type { Roommate, Space, WeeklyAssignment, WeekRotationSummary } from '@/types/domain';
+import type {
+  Roommate,
+  Space,
+  WeeklyAssignment,
+  WeeklyOverride,
+  WeekRotationSummary,
+} from '@/types/domain';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -85,6 +91,7 @@ export function computeWeeklyRotation(params: {
   anchorDate: string;
   rotationDay: number;
   rotationOffset: number;
+  overrides?: WeeklyOverride[];
 }): WeekRotationSummary {
   const activeSpaces = params.spaces
     .filter((s) => s.active)
@@ -96,6 +103,11 @@ export function computeWeeklyRotation(params: {
     .slice()
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'es'));
 
+  const rotatingRoommates = activeRoommates.filter((r) => r.inRotation);
+  const pausedRoommates = activeRoommates.filter((r) => !r.inRotation);
+  const roommateById = new Map(activeRoommates.map((r) => [r.id, r]));
+  const overrideBySpace = new Map((params.overrides ?? []).map((o) => [o.spaceId, o]));
+
   const anchorCycleStart = getCycleStartDate(params.anchorDate, params.rotationDay);
   const weeksDiff = Math.round(diffDays(anchorCycleStart, params.cycleStartDate) / 7);
   const totalShift = weeksDiff + (params.rotationOffset || 0);
@@ -103,24 +115,32 @@ export function computeWeeklyRotation(params: {
   const assignments: WeeklyAssignment[] = [];
   const assignedIds = new Set<string>();
 
-  if (activeRoommates.length === 0) {
-    for (const space of activeSpaces) {
-      assignments.push({ space, roommate: null });
-    }
-  } else {
-    const n = activeRoommates.length;
-    for (let i = 0; i < activeSpaces.length; i += 1) {
-      const idx = (((i + totalShift) % n) + n) % n;
-      const roommate = activeRoommates[idx];
+  const n = rotatingRoommates.length;
+  for (let i = 0; i < activeSpaces.length; i += 1) {
+    const space = activeSpaces[i];
+    const automaticRoommate =
+      n === 0 ? null : rotatingRoommates[(((i + totalShift) % n) + n) % n];
+
+    const override = overrideBySpace.get(space.id);
+    const roommate = override
+      ? override.roommateId
+        ? (roommateById.get(override.roommateId) ?? null)
+        : null
+      : automaticRoommate;
+
+    if (roommate) {
       assignedIds.add(roommate.id);
-      assignments.push({
-        space: activeSpaces[i],
-        roommate,
-      });
     }
+
+    assignments.push({
+      space,
+      roommate,
+      automaticRoommate,
+      isManualOverride: Boolean(override),
+    });
   }
 
-  const restingRoommates = activeRoommates.filter((r) => !assignedIds.has(r.id));
+  const restingRoommates = rotatingRoommates.filter((r) => !assignedIds.has(r.id));
 
   return {
     weekKey: params.cycleStartDate,
@@ -128,5 +148,6 @@ export function computeWeeklyRotation(params: {
     cycleEndDate: addDaysToDateString(params.cycleStartDate, 6),
     assignments,
     restingRoommates,
+    pausedRoommates,
   };
 }

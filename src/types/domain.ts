@@ -36,6 +36,8 @@ export interface Roommate {
   name: string;
   avatarColor: string;
   sortOrder: number;
+  isAdmin: boolean;
+  inRotation: boolean;
   active: boolean;
   createdAt: string;
 }
@@ -97,9 +99,21 @@ export interface CameraChallenge {
   usedAt: string | null;
 }
 
+export interface WeeklyOverride {
+  id: string;
+  householdId: string;
+  weekKey: string;
+  spaceId: string;
+  roommateId: string | null;
+  updatedByRoommateId: string | null;
+  updatedAt: string;
+}
+
 export interface WeeklyAssignment {
   space: Space;
   roommate: Roommate | null;
+  automaticRoommate: Roommate | null;
+  isManualOverride: boolean;
 }
 
 export interface WeekRotationSummary {
@@ -108,6 +122,7 @@ export interface WeekRotationSummary {
   cycleEndDate: string;
   assignments: WeeklyAssignment[];
   restingRoommates: Roommate[];
+  pausedRoommates: Roommate[];
 }
 
 export interface SessionUser {

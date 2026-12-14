@@ -222,6 +222,8 @@ export function AppShell() {
             data={dashboard}
             onOpenCamera={(space) => setCameraSpace(space)}
             onPreviewPhoto={(completion) => setLightboxCompletion(completion)}
+            onRefresh={loadApp}
+            onNotify={notify}
           />
         )}
         {activeTab === 'supplies' && (

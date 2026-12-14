@@ -14,6 +14,7 @@ import type {
   SupplyItem,
   SupplyStatus,
   SupplyUrgency,
+  WeeklyOverride,
 } from '@/types/domain';
 
 interface LocalDbSchema {
@@ -23,6 +24,7 @@ interface LocalDbSchema {
   completions: CleaningCompletion[];
   supplies: SupplyItem[];
   challenges: CameraChallenge[];
+  weeklyOverrides: WeeklyOverride[];
 }
 
 const DATA_DIR = path.join(process.cwd(), '.data');
@@ -51,7 +53,27 @@ async function readOrInitDb(): Promise<LocalDbSchema> {
   await ensureDirs();
   try {
     const raw = await fs.readFile(DB_FILE, 'utf8');
-    return JSON.parse(raw) as LocalDbSchema;
+    const parsed = JSON.parse(raw) as Partial<LocalDbSchema>;
+    const roommates = (parsed.roommates ?? []).map((r) => ({
+      ...r,
+      isAdmin: r.isAdmin ?? false,
+      inRotation: r.inRotation ?? true,
+    }));
+    const activeRoommates = roommates
+      .filter((r) => r.active)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+    if (activeRoommates.length > 0 && !activeRoommates.some((r) => r.isAdmin)) {
+      activeRoommates[0].isAdmin = true;
+    }
+    return {
+      household: parsed.household!,
+      roommates,
+      spaces: parsed.spaces ?? [],
+      completions: parsed.completions ?? [],
+      supplies: parsed.supplies ?? [],
+      challenges: parsed.challenges ?? [],
+      weeklyOverrides: parsed.weeklyOverrides ?? [],
+    };
   } catch {
     const seed = buildDefaultSeedData();
     const initial: LocalDbSchema = {
@@ -61,6 +83,7 @@ async function readOrInitDb(): Promise<LocalDbSchema> {
       completions: [],
       supplies: seed.supplies,
       challenges: [],
+      weeklyOverrides: [],
     };
     await writeDb(initial);
     return initial;
@@ -133,6 +156,8 @@ export class LocalJsonStore implements DataStore {
     householdId: string;
     name: string;
     avatarColor: string;
+    isAdmin?: boolean;
+    inRotation?: boolean;
   }): Promise<Roommate> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
@@ -143,6 +168,8 @@ export class LocalJsonStore implements DataStore {
         name: input.name,
         avatarColor: input.avatarColor,
         sortOrder: maxOrder + 1,
+        isAdmin: input.isAdmin ?? false,
+        inRotation: input.inRotation ?? true,
         active: true,
         createdAt: new Date().toISOString(),
       };
@@ -154,7 +181,14 @@ export class LocalJsonStore implements DataStore {
 
   async updateRoommate(
     id: string,
-    patch: { name?: string; avatarColor?: string; sortOrder?: number; active?: boolean },
+    patch: {
+      name?: string;
+      avatarColor?: string;
+      sortOrder?: number;
+      isAdmin?: boolean;
+      inRotation?: boolean;
+      active?: boolean;
+    },
   ): Promise<Roommate | null> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
@@ -163,6 +197,24 @@ export class LocalJsonStore implements DataStore {
       db.roommates[idx] = { ...db.roommates[idx], ...patch };
       await writeDb(db);
       return db.roommates[idx];
+    });
+  }
+
+  async reorderRoommates(householdId: string, orderedIds: string[]): Promise<Roommate[]> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+      let tail = orderedIds.length;
+      for (const r of db.roommates) {
+        if (r.householdId === householdId && r.active) {
+          const nextOrder = orderMap.get(r.id);
+          r.sortOrder = nextOrder !== undefined ? nextOrder : tail++;
+        }
+      }
+      await writeDb(db);
+      return db.roommates
+        .filter((r) => r.householdId === householdId && r.active)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
     });
   }
 
@@ -223,6 +275,88 @@ export class LocalJsonStore implements DataStore {
       db.spaces[idx] = { ...db.spaces[idx], ...patch };
       await writeDb(db);
       return db.spaces[idx];
+    });
+  }
+
+  async reorderSpaces(householdId: string, orderedIds: string[]): Promise<Space[]> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+      let tail = orderedIds.length;
+      for (const s of db.spaces) {
+        if (s.householdId === householdId && s.active) {
+          const nextOrder = orderMap.get(s.id);
+          s.sortOrder = nextOrder !== undefined ? nextOrder : tail++;
+        }
+      }
+      await writeDb(db);
+      return db.spaces
+        .filter((s) => s.householdId === householdId && s.active)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+    });
+  }
+
+  async listWeeklyOverrides(householdId: string, weekKey: string): Promise<WeeklyOverride[]> {
+    const db = await readOrInitDb();
+    return db.weeklyOverrides.filter(
+      (o) => o.householdId === householdId && o.weekKey === weekKey,
+    );
+  }
+
+  async upsertWeeklyOverride(input: {
+    householdId: string;
+    weekKey: string;
+    spaceId: string;
+    roommateId: string | null;
+    updatedByRoommateId: string;
+  }): Promise<WeeklyOverride> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const nowIso = new Date().toISOString();
+      const idx = db.weeklyOverrides.findIndex(
+        (o) =>
+          o.householdId === input.householdId &&
+          o.weekKey === input.weekKey &&
+          o.spaceId === input.spaceId,
+      );
+      if (idx >= 0) {
+        db.weeklyOverrides[idx] = {
+          ...db.weeklyOverrides[idx],
+          roommateId: input.roommateId,
+          updatedByRoommateId: input.updatedByRoommateId,
+          updatedAt: nowIso,
+        };
+        await writeDb(db);
+        return db.weeklyOverrides[idx];
+      }
+      const created: WeeklyOverride = {
+        id: crypto.randomUUID(),
+        householdId: input.householdId,
+        weekKey: input.weekKey,
+        spaceId: input.spaceId,
+        roommateId: input.roommateId,
+        updatedByRoommateId: input.updatedByRoommateId,
+        updatedAt: nowIso,
+      };
+      db.weeklyOverrides.push(created);
+      await writeDb(db);
+      return created;
+    });
+  }
+
+  async clearWeeklyOverride(
+    householdId: string,
+    weekKey: string,
+    spaceId?: string,
+  ): Promise<void> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      db.weeklyOverrides = db.weeklyOverrides.filter((o) => {
+        if (o.householdId !== householdId || o.weekKey !== weekKey) return true;
+        if (spaceId) return o.spaceId !== spaceId;
+        return false;
+      });
+      await writeDb(db);
     });
   }
 

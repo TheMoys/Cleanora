@@ -9,6 +9,7 @@ import type {
   SupplyItem,
   SupplyStatus,
   SupplyUrgency,
+  WeeklyOverride,
 } from '@/types/domain';
 
 export interface CreateCompletionInput {
@@ -43,11 +44,21 @@ export interface DataStore {
     householdId: string;
     name: string;
     avatarColor: string;
+    isAdmin?: boolean;
+    inRotation?: boolean;
   }): Promise<Roommate>;
   updateRoommate(
     id: string,
-    patch: { name?: string; avatarColor?: string; sortOrder?: number; active?: boolean },
+    patch: {
+      name?: string;
+      avatarColor?: string;
+      sortOrder?: number;
+      isAdmin?: boolean;
+      inRotation?: boolean;
+      active?: boolean;
+    },
   ): Promise<Roommate | null>;
+  reorderRoommates(householdId: string, orderedIds: string[]): Promise<Roommate[]>;
 
   listSpaces(householdId: string, includeInactive?: boolean): Promise<Space[]>;
   getSpaceById(id: string): Promise<Space | null>;
@@ -69,6 +80,17 @@ export interface DataStore {
       active?: boolean;
     },
   ): Promise<Space | null>;
+  reorderSpaces(householdId: string, orderedIds: string[]): Promise<Space[]>;
+
+  listWeeklyOverrides(householdId: string, weekKey: string): Promise<WeeklyOverride[]>;
+  upsertWeeklyOverride(input: {
+    householdId: string;
+    weekKey: string;
+    spaceId: string;
+    roommateId: string | null;
+    updatedByRoommateId: string;
+  }): Promise<WeeklyOverride>;
+  clearWeeklyOverride(householdId: string, weekKey: string, spaceId?: string): Promise<void>;
 
   createCameraChallenge(input: {
     householdId: string;

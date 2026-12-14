@@ -5,7 +5,7 @@ import {
   computeWeeklyRotation,
   getCycleStartDate,
 } from './rotation.ts';
-import type { Roommate, Space } from '../types/domain.ts';
+import type { Roommate, Space, WeeklyOverride } from '../types/domain.ts';
 
 function makeRoommates(count: number): Roommate[] {
   return Array.from({ length: count }, (_, idx) => ({
@@ -14,6 +14,8 @@ function makeRoommates(count: number): Roommate[] {
     name: `Persona ${idx + 1}`,
     avatarColor: '#0F766E',
     sortOrder: idx,
+    isAdmin: idx === 0,
+    inRotation: true,
     active: true,
     createdAt: '2026-01-01T00:00:00.000Z',
   }));
@@ -112,4 +114,94 @@ test('más espacios que compañeros reparte todos los espacios', () => {
   assert.equal(res.assignments.length, 4);
   assert.ok(res.assignments.every((a) => a.roommate !== null));
   assert.equal(res.restingRoommates.length, 0);
+});
+
+test('compañero de viaje (inRotation=false) queda excluido de la rotación automática', () => {
+  const roommates = makeRoommates(4);
+  roommates[1].inRotation = false;
+  const spaces = makeSpaces(3);
+
+  const res = computeWeeklyRotation({
+    spaces,
+    roommates,
+    cycleStartDate: '2026-12-14',
+    anchorDate: '2026-12-14',
+    rotationDay: 1,
+    rotationOffset: 0,
+  });
+
+  assert.equal(res.pausedRoommates.length, 1);
+  assert.equal(res.pausedRoommates[0].id, 'r-2');
+  assert.ok(res.assignments.every((a) => a.roommate?.id !== 'r-2'));
+  assert.equal(res.restingRoommates.length, 0);
+});
+
+test('override manual reasigna o deja sin asignar manteniendo automaticRoommate', () => {
+  const roommates = makeRoommates(3);
+  const spaces = makeSpaces(3);
+  const overrides: WeeklyOverride[] = [
+    {
+      id: 'ov-1',
+      householdId: 'h-1',
+      weekKey: '2026-12-14',
+      spaceId: 's-1',
+      roommateId: 'r-3',
+      updatedByRoommateId: 'r-1',
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    },
+    {
+      id: 'ov-2',
+      householdId: 'h-1',
+      weekKey: '2026-12-14',
+      spaceId: 's-2',
+      roommateId: null,
+      updatedByRoommateId: 'r-1',
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    },
+  ];
+
+  const res = computeWeeklyRotation({
+    spaces,
+    roommates,
+    cycleStartDate: '2026-12-14',
+    anchorDate: '2026-12-14',
+    rotationDay: 1,
+    rotationOffset: 0,
+    overrides,
+  });
+
+  assert.equal(res.assignments[0].isManualOverride, true);
+  assert.equal(res.assignments[0].roommate?.id, 'r-3');
+  assert.equal(res.assignments[0].automaticRoommate?.id, 'r-1');
+
+  assert.equal(res.assignments[1].isManualOverride, true);
+  assert.equal(res.assignments[1].roommate, null);
+  assert.equal(res.assignments[1].automaticRoommate?.id, 'r-2');
+
+  assert.equal(res.assignments[2].isManualOverride, false);
+  assert.equal(res.assignments[2].roommate?.id, 'r-3');
+});
+
+test('el orden configurado (sortOrder) en espacios y compañeros determina la rotación', () => {
+  const roommates = makeRoommates(3);
+  const spaces = makeSpaces(3);
+
+  // Invertir orden de espacios: s-3 primero, s-2 segundo, s-1 tercero
+  spaces[0].sortOrder = 2;
+  spaces[1].sortOrder = 1;
+  spaces[2].sortOrder = 0;
+
+  const res = computeWeeklyRotation({
+    spaces,
+    roommates,
+    cycleStartDate: '2026-12-14',
+    anchorDate: '2026-12-14',
+    rotationDay: 1,
+    rotationOffset: 0,
+  });
+
+  assert.equal(res.assignments[0].space.id, 's-3');
+  assert.equal(res.assignments[0].roommate?.id, 'r-1');
+  assert.equal(res.assignments[2].space.id, 's-1');
+  assert.equal(res.assignments[2].roommate?.id, 'r-3');
 });

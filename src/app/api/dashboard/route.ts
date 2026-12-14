@@ -1,5 +1,5 @@
 import { connection, NextResponse } from 'next/server';
-import { jsonError, requireSession } from '@/lib/api-helpers';
+import { jsonError, normalizeAdminList, requireSession } from '@/lib/api-helpers';
 import {
   addDaysToDateString,
   computeWeeklyRotation,
@@ -19,16 +19,25 @@ export async function GET() {
     const store = getStore();
     const { household, roommate } = auth;
 
-    const [roommates, spaces, supplies, history] = await Promise.all([
+    const [rawRoommates, spaces, supplies, history] = await Promise.all([
       store.listRoommates(household.id, false),
       store.listSpaces(household.id, false),
       store.listSupplies(household.id),
       store.listCompletions(household.id, 60),
     ]);
 
+    const roommates = normalizeAdminList(rawRoommates);
+    const currentUser = roommates.find((r) => r.id === roommate.id) ?? roommate;
+
     const todayStr = toLocalDateString(new Date());
     const currentCycleStart = getCycleStartDate(todayStr, household.rotationDay);
     const nextCycleStart = addDaysToDateString(currentCycleStart, 7);
+
+    const [thisWeekOverrides, nextWeekOverrides, completionsThisWeek] = await Promise.all([
+      store.listWeeklyOverrides(household.id, currentCycleStart),
+      store.listWeeklyOverrides(household.id, nextCycleStart),
+      store.listCompletionsForWeek(household.id, currentCycleStart),
+    ]);
 
     const thisWeek = computeWeeklyRotation({
       spaces,
@@ -37,6 +46,7 @@ export async function GET() {
       anchorDate: household.anchorDate,
       rotationDay: household.rotationDay,
       rotationOffset: household.rotationOffset,
+      overrides: thisWeekOverrides,
     });
 
     const nextWeek = computeWeeklyRotation({
@@ -46,12 +56,8 @@ export async function GET() {
       anchorDate: household.anchorDate,
       rotationDay: household.rotationDay,
       rotationOffset: household.rotationOffset,
+      overrides: nextWeekOverrides,
     });
-
-    const completionsThisWeek = await store.listCompletionsForWeek(
-      household.id,
-      thisWeek.weekKey,
-    );
 
     const { nextRotationDate, daysRemaining } = getNextRotationInfo(
       todayStr,
@@ -60,7 +66,7 @@ export async function GET() {
 
     const payload: DashboardPayload = {
       storageMode: getStorageMode(),
-      currentUser: roommate,
+      currentUser,
       household: {
         id: household.id,
         name: household.name,
