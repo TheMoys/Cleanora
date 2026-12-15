@@ -70,6 +70,7 @@ export async function GET() {
       household: {
         id: household.id,
         name: household.name,
+        inviteCode: household.inviteCode,
         rotationDay: household.rotationDay,
         rotationOffset: household.rotationOffset,
         anchorDate: household.anchorDate,

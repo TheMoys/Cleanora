@@ -64,6 +64,11 @@ export async function DELETE(
 
     const { id } = await context.params;
     const store = getStore();
+    const existing = await store.getRoommateById(id);
+    if (!existing || existing.householdId !== auth.household.id) {
+      return jsonError('Compañero no encontrado.', 404);
+    }
+
     const activeList = await store.listRoommates(auth.household.id, false);
     if (activeList.length <= 1) {
       return jsonError('Debe quedar al menos un compañero activo en el piso.', 400);

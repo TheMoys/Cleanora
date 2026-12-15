@@ -32,6 +32,14 @@ export interface DataStore {
   getMode(): 'supabase' | 'local';
   ensureInitialized(): Promise<Household>;
   getHousehold(): Promise<Household>;
+  getHouseholdById(id: string): Promise<Household | null>;
+  getHouseholdByInviteCode(code: string): Promise<Household | null>;
+  createHousehold(input: {
+    name: string;
+    adminName: string;
+    pinHash: string;
+    includeDefaultSpaces: boolean;
+  }): Promise<{ household: Household; admin: Roommate }>;
   updateHousehold(
     householdId: string,
     patch: {
@@ -122,6 +130,7 @@ export interface DataStore {
     addedByRoommateId: string;
   }): Promise<SupplyItem>;
   updateSupply(
+    householdId: string,
     id: string,
     patch: {
       status?: SupplyStatus;
@@ -130,5 +139,5 @@ export interface DataStore {
       boughtAt?: string | null;
     },
   ): Promise<SupplyItem | null>;
-  deleteSupply(id: string): Promise<boolean>;
+  deleteSupply(householdId: string, id: string): Promise<boolean>;
 }

@@ -39,7 +39,7 @@ export async function PATCH(
     }
 
     const store = getStore();
-    const updated = await store.updateSupply(id, patch);
+    const updated = await store.updateSupply(auth.household.id, id, patch);
     if (!updated) {
       return jsonError('Artículo no encontrado.', 404);
     }
@@ -61,7 +61,7 @@ export async function DELETE(
 
     const { id } = await context.params;
     const store = getStore();
-    const removed = await store.deleteSupply(id);
+    const removed = await store.deleteSupply(auth.household.id, id);
     if (!removed) {
       return jsonError('Artículo no encontrado.', 404);
     }

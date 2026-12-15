@@ -5,8 +5,10 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Copy,
   FastForward,
   KeyRound,
+  Link2,
   LogOut,
   Pencil,
   Plane,
@@ -372,9 +374,62 @@ export function SettingsTab({
     }
   }
 
+  async function copyToClipboard(text: string, successMessage: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify(successMessage);
+    } catch {
+      onNotify('No se pudo copiar automáticamente.');
+    }
+  }
+
+  const inviteCard = (
+    <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-[var(--text-primary)]">
+          Invitar al piso
+        </h2>
+        <span className="rounded-lg bg-[var(--brand-soft)] px-2.5 py-1 text-sm font-bold tracking-widest text-[var(--brand-primary-hover)] select-all">
+          {data.household.inviteCode}
+        </span>
+      </div>
+      <p className="text-xs text-[var(--text-secondary)]">
+        Comparte este enlace o código con tus compañeros para que entren directo a{' '}
+        <strong>{data.household.name}</strong>.
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            void copyToClipboard(
+              `${window.location.origin}/?piso=${data.household.inviteCode}`,
+              'Enlace del piso copiado',
+            )
+          }
+          className="min-h-[44px] rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Link2 className="h-4 w-4" aria-hidden="true" />
+          Copiar enlace
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            void copyToClipboard(data.household.inviteCode, 'Código del piso copiado')
+          }
+          className="min-h-[44px] rounded-xl border border-[var(--border-control)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Copy className="h-4 w-4" aria-hidden="true" />
+          Copiar código
+        </button>
+      </div>
+    </section>
+  );
+
   if (!isAdmin) {
     return (
       <div className="space-y-5 max-w-lg mx-auto">
+        {inviteCard}
+
         <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-2.5">
           <div className="flex items-center gap-2.5 text-[var(--brand-primary-hover)]">
             <Shield className="h-5 w-5" aria-hidden="true" />
@@ -990,6 +1045,9 @@ export function SettingsTab({
             )}
           </div>
         </section>
+
+        {/* Invitar al piso */}
+        {inviteCard}
 
         {/* Guía instalar PWA */}
         <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-2">

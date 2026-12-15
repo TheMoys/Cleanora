@@ -25,9 +25,9 @@ export async function requireSession(): Promise<
   }
 
   const store = getStore();
-  const household = await store.ensureInitialized();
-  if (household.id !== session.householdId) {
-    return { ok: false, response: jsonError('Sesión inválida para este piso.', 401) };
+  const household = await store.getHouseholdById(session.householdId);
+  if (!household) {
+    return { ok: false, response: jsonError('Sesión inválida o piso no encontrado.', 401) };
   }
 
   const roommate = await store.getRoommateById(session.roommateId);

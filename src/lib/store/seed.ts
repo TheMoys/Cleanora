@@ -12,75 +12,8 @@ export const AVATAR_PALETTE = [
   '#1D4ED8',
 ];
 
-export function buildDefaultSeedData(): {
-  household: Household;
-  roommates: Roommate[];
-  spaces: Space[];
-  supplies: SupplyItem[];
-} {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const anchorDate = getCycleStartDate(toLocalDateString(now), 1);
-  const householdId = crypto.randomUUID();
-
-  const household: Household = {
-    id: householdId,
-    name: 'Nuestro Piso',
-    pinHash: hashPin('1234'),
-    rotationDay: 1, // Lunes
-    rotationOffset: 0,
-    anchorDate,
-    createdAt: nowIso,
-  };
-
-  const roommates: Roommate[] = [
-    {
-      id: crypto.randomUUID(),
-      householdId,
-      name: 'Diego',
-      avatarColor: '#0F766E',
-      sortOrder: 0,
-      isAdmin: true,
-      inRotation: true,
-      active: true,
-      createdAt: nowIso,
-    },
-    {
-      id: crypto.randomUUID(),
-      householdId,
-      name: 'Laura',
-      avatarColor: '#0369A1',
-      sortOrder: 1,
-      isAdmin: false,
-      inRotation: true,
-      active: true,
-      createdAt: nowIso,
-    },
-    {
-      id: crypto.randomUUID(),
-      householdId,
-      name: 'Marcos',
-      avatarColor: '#B45309',
-      sortOrder: 2,
-      isAdmin: false,
-      inRotation: true,
-      active: true,
-      createdAt: nowIso,
-    },
-    {
-      id: crypto.randomUUID(),
-      householdId,
-      name: 'Sofía',
-      avatarColor: '#7C3AED',
-      sortOrder: 3,
-      isAdmin: false,
-      inRotation: true,
-      active: true,
-      createdAt: nowIso,
-    },
-  ];
-
-  const spaces: Space[] = [
+export function buildDefaultSpaces(householdId: string, nowIso: string): Space[] {
+  return [
     {
       id: crypto.randomUUID(),
       householdId,
@@ -142,6 +75,78 @@ export function buildDefaultSeedData(): {
       createdAt: nowIso,
     },
   ];
+}
+
+export function buildDefaultSeedData(): {
+  household: Household;
+  roommates: Roommate[];
+  spaces: Space[];
+  supplies: SupplyItem[];
+} {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const anchorDate = getCycleStartDate(toLocalDateString(now), 1);
+  const householdId = crypto.randomUUID();
+
+  const household: Household = {
+    id: householdId,
+    name: 'Nuestro Piso',
+    inviteCode: 'DEMO26',
+    pinHash: hashPin('1234'),
+    rotationDay: 1, // Lunes
+    rotationOffset: 0,
+    anchorDate,
+    createdAt: nowIso,
+  };
+
+  const roommates: Roommate[] = [
+    {
+      id: crypto.randomUUID(),
+      householdId,
+      name: 'Diego',
+      avatarColor: '#0F766E',
+      sortOrder: 0,
+      isAdmin: true,
+      inRotation: true,
+      active: true,
+      createdAt: nowIso,
+    },
+    {
+      id: crypto.randomUUID(),
+      householdId,
+      name: 'Laura',
+      avatarColor: '#0369A1',
+      sortOrder: 1,
+      isAdmin: false,
+      inRotation: true,
+      active: true,
+      createdAt: nowIso,
+    },
+    {
+      id: crypto.randomUUID(),
+      householdId,
+      name: 'Marcos',
+      avatarColor: '#B45309',
+      sortOrder: 2,
+      isAdmin: false,
+      inRotation: true,
+      active: true,
+      createdAt: nowIso,
+    },
+    {
+      id: crypto.randomUUID(),
+      householdId,
+      name: 'Sofía',
+      avatarColor: '#7C3AED',
+      sortOrder: 3,
+      isAdmin: false,
+      inRotation: true,
+      active: true,
+      createdAt: nowIso,
+    },
+  ];
+
+  const spaces = buildDefaultSpaces(householdId, nowIso);
 
   const supplies: SupplyItem[] = [
     {

@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { buildDefaultSeedData } from '@/lib/store/seed';
+import { generateInviteCode, normalizeInviteCode } from '@/lib/invite-code';
+import { getCycleStartDate, toLocalDateString } from '@/lib/rotation';
+import { AVATAR_PALETTE, buildDefaultSeedData, buildDefaultSpaces } from '@/lib/store/seed';
 import type { CreateCompletionInput, DataStore } from '@/lib/store/types';
 import type {
   CameraChallenge,
@@ -18,7 +20,7 @@ import type {
 } from '@/types/domain';
 
 interface LocalDbSchema {
-  household: Household;
+  households: Household[];
   roommates: Roommate[];
   spaces: Space[];
   completions: CleaningCompletion[];
@@ -53,20 +55,34 @@ async function readOrInitDb(): Promise<LocalDbSchema> {
   await ensureDirs();
   try {
     const raw = await fs.readFile(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<LocalDbSchema>;
+    const parsed = JSON.parse(raw) as Partial<LocalDbSchema> & { household?: Household };
+    const rawHouseholds = Array.isArray(parsed.households)
+      ? parsed.households
+      : parsed.household
+        ? [parsed.household]
+        : [];
+    const households = rawHouseholds.map((h) => ({
+      ...h,
+      inviteCode: h.inviteCode || 'DEMO26',
+    }));
+
     const roommates = (parsed.roommates ?? []).map((r) => ({
       ...r,
       isAdmin: r.isAdmin ?? false,
       inRotation: r.inRotation ?? true,
     }));
-    const activeRoommates = roommates
-      .filter((r) => r.active)
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
-    if (activeRoommates.length > 0 && !activeRoommates.some((r) => r.isAdmin)) {
-      activeRoommates[0].isAdmin = true;
+
+    for (const h of households) {
+      const hActive = roommates
+        .filter((r) => r.householdId === h.id && r.active)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
+      if (hActive.length > 0 && !hActive.some((r) => r.isAdmin)) {
+        hActive[0].isAdmin = true;
+      }
     }
+
     return {
-      household: parsed.household!,
+      households,
       roommates,
       spaces: parsed.spaces ?? [],
       completions: parsed.completions ?? [],
@@ -77,7 +93,7 @@ async function readOrInitDb(): Promise<LocalDbSchema> {
   } catch {
     const seed = buildDefaultSeedData();
     const initial: LocalDbSchema = {
-      household: seed.household,
+      households: [seed.household],
       roommates: seed.roommates,
       spaces: seed.spaces,
       completions: [],
@@ -105,13 +121,89 @@ export class LocalJsonStore implements DataStore {
   async ensureInitialized(): Promise<Household> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
-      return db.household;
+      return db.households[0];
     });
   }
 
   async getHousehold(): Promise<Household> {
     const db = await readOrInitDb();
-    return db.household;
+    return db.households[0];
+  }
+
+  async getHouseholdById(id: string): Promise<Household | null> {
+    const db = await readOrInitDb();
+    return db.households.find((h) => h.id === id) ?? null;
+  }
+
+  async getHouseholdByInviteCode(code: string): Promise<Household | null> {
+    const normalized = normalizeInviteCode(code);
+    if (!normalized) return null;
+    const db = await readOrInitDb();
+    return db.households.find((h) => h.inviteCode.toUpperCase() === normalized) ?? null;
+  }
+
+  async createHousehold(input: {
+    name: string;
+    adminName: string;
+    pinHash: string;
+    includeDefaultSpaces: boolean;
+  }): Promise<{ household: Household; admin: Roommate }> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const existingCodes = new Set(db.households.map((h) => h.inviteCode.toUpperCase()));
+      let inviteCode = generateInviteCode(6);
+      while (existingCodes.has(inviteCode)) {
+        inviteCode = generateInviteCode(6);
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const householdId = crypto.randomUUID();
+
+      const household: Household = {
+        id: householdId,
+        name: input.name,
+        inviteCode,
+        pinHash: input.pinHash,
+        rotationDay: 1,
+        rotationOffset: 0,
+        anchorDate: getCycleStartDate(toLocalDateString(now), 1),
+        createdAt: nowIso,
+      };
+
+      const admin: Roommate = {
+        id: crypto.randomUUID(),
+        householdId,
+        name: input.adminName,
+        avatarColor: AVATAR_PALETTE[0],
+        sortOrder: 0,
+        isAdmin: true,
+        inRotation: true,
+        active: true,
+        createdAt: nowIso,
+      };
+
+      db.households.push(household);
+      db.roommates.push(admin);
+      if (input.includeDefaultSpaces) {
+        db.spaces.push(...buildDefaultSpaces(householdId, nowIso));
+      } else {
+        db.spaces.push({
+          id: crypto.randomUUID(),
+          householdId,
+          name: 'Espacio común',
+          description: 'Zona general del piso',
+          iconKey: 'sparkles',
+          checklist: [],
+          sortOrder: 0,
+          active: true,
+          createdAt: nowIso,
+        });
+      }
+
+      await writeDb(db);
+      return { household, admin };
+    });
   }
 
   async updateHousehold(
@@ -125,18 +217,19 @@ export class LocalJsonStore implements DataStore {
   ): Promise<Household> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
-      if (db.household.id !== householdId) {
+      const idx = db.households.findIndex((h) => h.id === householdId);
+      if (idx === -1) {
         throw new Error('Piso no encontrado');
       }
-      db.household = {
-        ...db.household,
+      db.households[idx] = {
+        ...db.households[idx],
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.rotationDay !== undefined ? { rotationDay: patch.rotationDay } : {}),
         ...(patch.rotationOffset !== undefined ? { rotationOffset: patch.rotationOffset } : {}),
         ...(patch.pinHash !== undefined ? { pinHash: patch.pinHash } : {}),
       };
       await writeDb(db);
-      return db.household;
+      return db.households[idx];
     });
   }
 
@@ -521,6 +614,7 @@ export class LocalJsonStore implements DataStore {
   }
 
   async updateSupply(
+    householdId: string,
     id: string,
     patch: {
       status?: SupplyStatus;
@@ -531,7 +625,7 @@ export class LocalJsonStore implements DataStore {
   ): Promise<SupplyItem | null> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
-      const idx = db.supplies.findIndex((s) => s.id === id);
+      const idx = db.supplies.findIndex((s) => s.id === id && s.householdId === householdId);
       if (idx === -1) return null;
       db.supplies[idx] = { ...db.supplies[idx], ...patch };
       await writeDb(db);
@@ -539,11 +633,11 @@ export class LocalJsonStore implements DataStore {
     });
   }
 
-  async deleteSupply(id: string): Promise<boolean> {
+  async deleteSupply(householdId: string, id: string): Promise<boolean> {
     return serializeWrite(async () => {
       const db = await readOrInitDb();
       const prevLen = db.supplies.length;
-      db.supplies = db.supplies.filter((s) => s.id !== id);
+      db.supplies = db.supplies.filter((s) => !(s.id === id && s.householdId === householdId));
       if (db.supplies.length === prevLen) return false;
       await writeDb(db);
       return true;

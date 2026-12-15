@@ -7,6 +7,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS households (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL DEFAULT 'Nuestro Piso',
+  invite_code TEXT NOT NULL UNIQUE,
   pin_hash TEXT NOT NULL,
   rotation_day SMALLINT NOT NULL DEFAULT 1 CHECK (rotation_day BETWEEN 1 AND 7), -- 1 = Lunes .. 7 = Domingo
   rotation_offset INTEGER NOT NULL DEFAULT 0,

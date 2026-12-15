@@ -27,15 +27,19 @@ import type {
 
 type TabId = 'turns' | 'supplies' | 'history' | 'settings';
 
+const STORAGE_CODE_KEY = 'cleanora_invite_code';
+
 interface PublicBootInfo {
   storageMode: 'supabase' | 'local';
-  household: { id: string; name: string };
+  demoCode: string | null;
+  household: { id: string; name: string; inviteCode: string } | null;
   roommates: PublicRoommate[];
 }
 
 export function AppShell() {
   const [bootState, setBootState] = useState<'loading' | 'login' | 'ready' | 'error'>('loading');
   const [bootError, setBootError] = useState('');
+  const [loginNotice, setLoginNotice] = useState('');
   const [publicInfo, setPublicInfo] = useState<PublicBootInfo | null>(null);
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('turns');
@@ -53,40 +57,130 @@ export function AppShell() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  const fetchPublicByCode = useCallback(async (code: string | null): Promise<PublicBootInfo> => {
+    const query = code ? `?code=${encodeURIComponent(code)}` : '';
+    const res = await fetch(`/api/auth/public${query}`, { cache: 'no-store' });
+    if (res.status === 404) {
+      const errJson = (await res.json()) as { error?: string };
+      throw new Error(errJson.error || 'No encontramos ningún piso con ese código.');
+    }
+    if (!res.ok) {
+      let message = 'No se pudo iniciar la aplicación.';
+      try {
+        const errJson = (await res.json()) as { error?: string; detail?: string };
+        message = [errJson.error, errJson.detail].filter(Boolean).join(' — ') || message;
+      } catch {
+        // Sin JSON
+      }
+      throw new Error(`BOOT_ERROR:${message}`);
+    }
+    return (await res.json()) as PublicBootInfo;
+  }, []);
+
   const loadApp = useCallback(async () => {
     setBootError('');
+    setLoginNotice('');
     try {
       const dashRes = await fetch('/api/dashboard', { cache: 'no-store' });
       if (dashRes.ok) {
         const payload = (await dashRes.json()) as DashboardPayload;
+        try {
+          window.localStorage.setItem(STORAGE_CODE_KEY, payload.household.inviteCode);
+        } catch {
+          // Ignorar si storage privado bloquea
+        }
         setDashboard(payload);
         setBootState('ready');
         return;
       }
 
-      const pubRes = await fetch('/api/auth/public', { cache: 'no-store' });
-      if (pubRes.ok) {
-        const pub = (await pubRes.json()) as PublicBootInfo;
+      const params = new URLSearchParams(window.location.search);
+      const urlCode = params.get('piso')?.trim() || '';
+      let storedCode = '';
+      try {
+        storedCode = window.localStorage.getItem(STORAGE_CODE_KEY) || '';
+      } catch {
+        storedCode = '';
+      }
+      const codeToTry = urlCode || storedCode || null;
+
+      try {
+        const pub = await fetchPublicByCode(codeToTry);
+        if (pub.household) {
+          try {
+            window.localStorage.setItem(STORAGE_CODE_KEY, pub.household.inviteCode);
+          } catch {
+            // Ignorar
+          }
+          if (urlCode) {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }
         setPublicInfo(pub);
         setDashboard(null);
         setBootState('login');
-        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error desconocido';
+        if (msg.startsWith('BOOT_ERROR:')) {
+          setBootError(msg.replace('BOOT_ERROR:', ''));
+          setBootState('error');
+          return;
+        }
+        // Código inválido o caducado: limpiar y mostrar pantalla de acceso por código
+        try {
+          window.localStorage.removeItem(STORAGE_CODE_KEY);
+        } catch {
+          // Ignorar
+        }
+        const fallbackPub = await fetchPublicByCode(null);
+        setPublicInfo(fallbackPub);
+        setLoginNotice(msg);
+        setDashboard(null);
+        setBootState('login');
       }
-
-      let message = 'No se pudo iniciar la aplicación.';
-      try {
-        const errJson = (await pubRes.json()) as { error?: string; detail?: string };
-        message = [errJson.error, errJson.detail].filter(Boolean).join(' — ') || message;
-      } catch {
-        // Sin cuerpo JSON
-      }
-      setBootError(message);
-      setBootState('error');
     } catch {
       setBootError('Error de conexión con el servidor.');
       setBootState('error');
     }
-  }, []);
+  }, [fetchPublicByCode]);
+
+  const handleSelectHousehold = useCallback(
+    async (code: string): Promise<string | null> => {
+      try {
+        const pub = await fetchPublicByCode(code);
+        if (pub.household) {
+          try {
+            window.localStorage.setItem(STORAGE_CODE_KEY, pub.household.inviteCode);
+          } catch {
+            // Ignorar
+          }
+        }
+        setLoginNotice('');
+        setPublicInfo(pub);
+        return null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'No se pudo cargar el piso.';
+        return msg.replace('BOOT_ERROR:', '');
+      }
+    },
+    [fetchPublicByCode],
+  );
+
+  const handleClearHousehold = useCallback(() => {
+    try {
+      window.localStorage.removeItem(STORAGE_CODE_KEY);
+    } catch {
+      // Ignorar
+    }
+    setLoginNotice('');
+    void fetchPublicByCode(null)
+      .then((pub) => setPublicInfo(pub))
+      .catch(() => {
+        setPublicInfo((prev) =>
+          prev ? { ...prev, household: null, roommates: [] } : null,
+        );
+      });
+  }, [fetchPublicByCode]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadApp());
@@ -160,9 +254,20 @@ export function AppShell() {
   if (bootState === 'login' && publicInfo) {
     return (
       <LoginScreen
-        householdName={publicInfo.household.name}
+        household={publicInfo.household}
         roommates={publicInfo.roommates}
-        onLoggedIn={loadApp}
+        demoCode={publicInfo.demoCode}
+        initialNotice={loginNotice}
+        onSelectHousehold={handleSelectHousehold}
+        onClearHousehold={handleClearHousehold}
+        onLoggedIn={(inviteCode) => {
+          try {
+            window.localStorage.setItem(STORAGE_CODE_KEY, inviteCode);
+          } catch {
+            // Ignorar
+          }
+          void loadApp();
+        }}
       />
     );
   }

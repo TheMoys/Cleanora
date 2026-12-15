@@ -15,6 +15,7 @@ export type SupplyStatus = 'missing' | 'bought';
 export interface Household {
   id: string;
   name: string;
+  inviteCode: string;
   pinHash: string;
   rotationDay: number; // 1 = Lunes .. 7 = Domingo
   rotationOffset: number;
@@ -25,6 +26,7 @@ export interface Household {
 export interface PublicHousehold {
   id: string;
   name: string;
+  inviteCode: string;
   rotationDay: number;
   rotationOffset: number;
   anchorDate: string;

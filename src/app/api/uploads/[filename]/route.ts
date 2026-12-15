@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { NextResponse } from 'next/server';
 import { jsonError, requireSession } from '@/lib/api-helpers';
+import { getStore } from '@/lib/store';
 import { getLocalUploadPath } from '@/lib/store/local-store';
 
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(jpg|jpeg|webp)$/;
@@ -16,6 +17,15 @@ export async function GET(
     const { filename } = await context.params;
     if (!SAFE_FILENAME_RE.test(filename)) {
       return jsonError('Nombre de archivo no permitido.', 400);
+    }
+
+    const store = getStore();
+    const completions = await store.listCompletions(auth.household.id, 500);
+    const ownsFile = completions.some(
+      (c) => c.photoPath === filename || c.photoPaths.includes(filename),
+    );
+    if (!ownsFile) {
+      return jsonError('Imagen no encontrada.', 404);
     }
 
     const filePath = getLocalUploadPath(filename);

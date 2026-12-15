@@ -82,6 +82,11 @@ export async function DELETE(
 
     const { id } = await context.params;
     const store = getStore();
+    const existing = await store.getSpaceById(id);
+    if (!existing || existing.householdId !== auth.household.id) {
+      return jsonError('Espacio no encontrado.', 404);
+    }
+
     const activeSpaces = await store.listSpaces(auth.household.id, false);
     if (activeSpaces.length <= 1) {
       return jsonError('Debe quedar al menos un espacio común activo.', 400);

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { buildDefaultSeedData } from '@/lib/store/seed';
+import { generateInviteCode, normalizeInviteCode } from '@/lib/invite-code';
+import { getCycleStartDate, toLocalDateString } from '@/lib/rotation';
+import { AVATAR_PALETTE, buildDefaultSeedData, buildDefaultSpaces } from '@/lib/store/seed';
 import type { CreateCompletionInput, DataStore } from '@/lib/store/types';
 import type {
   CameraChallenge,
@@ -19,9 +21,12 @@ import type {
 type Row = Record<string, unknown>;
 
 function mapHousehold(row: Row): Household {
+  const rawId = String(row.id);
+  const rawCode = row.invite_code ? String(row.invite_code).trim().toUpperCase() : '';
   return {
-    id: String(row.id),
+    id: rawId,
     name: String(row.name),
+    inviteCode: rawCode || rawId.replace(/-/g, '').slice(0, 6).toUpperCase(),
     pinHash: String(row.pin_hash),
     rotationDay: Number(row.rotation_day),
     rotationOffset: Number(row.rotation_offset),
@@ -146,6 +151,7 @@ export class SupabaseStore implements DataStore {
     const { error: hErr } = await this.client.from('households').insert({
       id: seed.household.id,
       name: seed.household.name,
+      invite_code: seed.household.inviteCode,
       pin_hash: seed.household.pinHash,
       rotation_day: seed.household.rotationDay,
       rotation_offset: seed.household.rotationOffset,
@@ -199,6 +205,128 @@ export class SupabaseStore implements DataStore {
 
   async getHousehold(): Promise<Household> {
     return this.ensureInitialized();
+  }
+
+  async getHouseholdById(id: string): Promise<Household | null> {
+    const { data, error } = await this.client
+      .from('households')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Error consultando household: ${error.message}`);
+    }
+    return data ? mapHousehold(data as Row) : null;
+  }
+
+  async getHouseholdByInviteCode(code: string): Promise<Household | null> {
+    const normalized = normalizeInviteCode(code);
+    if (!normalized) return null;
+
+    const { data, error } = await this.client
+      .from('households')
+      .select('*')
+      .eq('invite_code', normalized)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Error buscando piso por código: ${error.message}`);
+    }
+    return data ? mapHousehold(data as Row) : null;
+  }
+
+  async createHousehold(input: {
+    name: string;
+    adminName: string;
+    pinHash: string;
+    includeDefaultSpaces: boolean;
+  }): Promise<{ household: Household; admin: Roommate }> {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const anchorDate = getCycleStartDate(toLocalDateString(now), 1);
+
+    let createdRow: Row | null = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const inviteCode = generateInviteCode(6);
+      const { data, error } = await this.client
+        .from('households')
+        .insert({
+          name: input.name,
+          invite_code: inviteCode,
+          pin_hash: input.pinHash,
+          rotation_day: 1,
+          rotation_offset: 0,
+          anchor_date: anchorDate,
+        })
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        createdRow = data as Row;
+        break;
+      }
+      if (error && !error.message.toLowerCase().includes('duplicate')) {
+        throw new Error(`Error creando piso: ${error.message}`);
+      }
+    }
+
+    if (!createdRow) {
+      throw new Error('No se pudo generar un código único para el piso. Inténtalo otra vez.');
+    }
+
+    const household = mapHousehold(createdRow);
+
+    const { data: adminRow, error: rErr } = await this.client
+      .from('roommates')
+      .insert({
+        household_id: household.id,
+        name: input.adminName,
+        avatar_color: AVATAR_PALETTE[0],
+        sort_order: 0,
+        is_admin: true,
+        in_rotation: true,
+        active: true,
+      })
+      .select('*')
+      .single();
+
+    if (rErr || !adminRow) {
+      throw new Error(`Error creando administrador del piso: ${rErr?.message ?? 'desconocido'}`);
+    }
+
+    const spacesToInsert = input.includeDefaultSpaces
+      ? buildDefaultSpaces(household.id, nowIso)
+      : [
+          {
+            id: crypto.randomUUID(),
+            householdId: household.id,
+            name: 'Espacio común',
+            description: 'Zona general del piso',
+            iconKey: 'sparkles',
+            checklist: [],
+            sortOrder: 0,
+            active: true,
+            createdAt: nowIso,
+          },
+        ];
+
+    const { error: sErr } = await this.client.from('spaces').insert(
+      spacesToInsert.map((s) => ({
+        household_id: s.householdId,
+        name: s.name,
+        description: s.description,
+        icon_key: s.iconKey,
+        checklist: s.checklist,
+        sort_order: s.sortOrder,
+        active: s.active,
+      })),
+    );
+    if (sErr) {
+      throw new Error(`Error creando espacios iniciales: ${sErr.message}`);
+    }
+
+    return { household, admin: mapRoommate(adminRow as Row) };
   }
 
   async updateHousehold(
@@ -609,6 +737,7 @@ export class SupabaseStore implements DataStore {
   }
 
   async updateSupply(
+    householdId: string,
     id: string,
     patch: {
       status?: SupplyStatus;
@@ -627,6 +756,7 @@ export class SupabaseStore implements DataStore {
       .from('supply_items')
       .update(payload)
       .eq('id', id)
+      .eq('household_id', householdId)
       .select('*')
       .maybeSingle();
 
@@ -634,11 +764,12 @@ export class SupabaseStore implements DataStore {
     return data ? mapSupply(data as Row) : null;
   }
 
-  async deleteSupply(id: string): Promise<boolean> {
+  async deleteSupply(householdId: string, id: string): Promise<boolean> {
     const { error, count } = await this.client
       .from('supply_items')
       .delete({ count: 'exact' })
-      .eq('id', id);
+      .eq('id', id)
+      .eq('household_id', householdId);
 
     if (error) throw new Error(error.message);
     return (count ?? 0) > 0;
