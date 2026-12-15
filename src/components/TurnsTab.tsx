@@ -3,10 +3,12 @@
 import {
   CalendarClock,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
   Eye,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
@@ -37,6 +39,9 @@ export function TurnsTab({
   const [viewMode, setViewMode] = useState<'this' | 'next'>('this');
   const [assignMode, setAssignMode] = useState(false);
   const [busySpaceId, setBusySpaceId] = useState<string | null>(null);
+  const [manualSpaceId, setManualSpaceId] = useState<string | null>(null);
+  const [manualCleanerId, setManualCleanerId] = useState('');
+  const [manualNote, setManualNote] = useState('');
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
 
   const activeWeek = viewMode === 'this' ? data.thisWeek : data.nextWeek;
@@ -133,6 +138,34 @@ export function TurnsTab({
     }
   }
 
+  async function handleManualComplete(e: React.FormEvent, spaceId: string) {
+    e.preventDefault();
+    if (!manualCleanerId) return;
+    setBusySpaceId(spaceId);
+    try {
+      const res = await fetch('/api/completions/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spaceId,
+          roommateId: manualCleanerId,
+          note: manualNote.trim(),
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onNotify(json.error || 'No se pudo registrar la limpieza.');
+        return;
+      }
+      setManualSpaceId(null);
+      setManualNote('');
+      await onRefresh();
+      onNotify('Limpieza registrada manualmente');
+    } finally {
+      setBusySpaceId(null);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Cabecera semanal compacta */}
@@ -202,7 +235,10 @@ export function TurnsTab({
             <button
               type="button"
               aria-pressed={assignMode}
-              onClick={() => setAssignMode((v) => !v)}
+              onClick={() => {
+                setAssignMode((v) => !v);
+                setManualSpaceId(null);
+              }}
               className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors active:scale-[0.98] cursor-pointer ${
                 assignMode
                   ? 'bg-[var(--text-primary)] text-white'
@@ -210,18 +246,18 @@ export function TurnsTab({
               }`}
             >
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              {assignMode ? 'Listo' : 'Asignar'}
+              {assignMode ? 'Listo' : 'Gestionar'}
             </button>
           )}
         </div>
       </section>
 
-      {/* Modo asignación libre (solo Admin) */}
+      {/* Modo gestión de turnos y validaciones manuales (solo Admin) */}
       {assignMode && data.currentUser.isAdmin ? (
         <section aria-labelledby="assign-heading" className="space-y-3">
           <div className="flex items-center justify-between gap-2 px-1">
             <h2 id="assign-heading" className="text-sm font-bold uppercase tracking-wide text-[var(--text-secondary)]">
-              Asignar turnos ({viewMode === 'this' ? 'esta semana' : 'próxima semana'})
+              Gestionar ({viewMode === 'this' ? 'esta semana' : 'próxima semana'})
             </h2>
             {hasManualOverrides && (
               <button
@@ -237,59 +273,156 @@ export function TurnsTab({
           </div>
 
           <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden">
-            {activeWeek.assignments.map(({ space, roommate, automaticRoommate, isManualOverride }) => (
-              <div key={space.id} className="p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="h-9 w-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--brand-primary-hover)] flex items-center justify-center shrink-0">
-                      <SpaceIcon iconKey={space.iconKey} className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-[var(--text-primary)] truncate">
-                        {space.name}
-                      </p>
-                      {isManualOverride && (
-                        <p className="text-xs text-[var(--text-secondary)] truncate">
-                          Rotación automática: {automaticRoommate?.name ?? 'Sin asignar'}
+            {activeWeek.assignments.map(({ space, roommate, automaticRoommate, isManualOverride }) => {
+              const completion =
+                viewMode === 'this' ? latestCompletionBySpace.get(space.id) : undefined;
+              const isManualOpen = manualSpaceId === space.id;
+
+              return (
+                <div key={space.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="h-9 w-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--brand-primary-hover)] flex items-center justify-center shrink-0">
+                        <SpaceIcon iconKey={space.iconKey} className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                          {space.name}
                         </p>
+                        {isManualOverride && (
+                          <p className="text-xs text-[var(--text-secondary)] truncate">
+                            Rotación automática: {automaticRoommate?.name ?? 'Sin asignar'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isManualOverride && (
+                        <button
+                          type="button"
+                          disabled={busySpaceId === space.id}
+                          onClick={() => handleRestoreAuto(space.id)}
+                          className="min-h-[44px] px-3 rounded-xl border border-[var(--border-control)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Auto
+                        </button>
+                      )}
+                      {viewMode === 'this' && (
+                        <button
+                          type="button"
+                          disabled={busySpaceId === space.id}
+                          aria-expanded={isManualOpen}
+                          onClick={() => {
+                            if (isManualOpen) {
+                              setManualSpaceId(null);
+                            } else {
+                              setManualSpaceId(space.id);
+                              setManualCleanerId(roommate?.id ?? data.roommates[0]?.id ?? '');
+                              setManualNote('');
+                            }
+                          }}
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                            completion
+                              ? 'bg-[var(--brand-soft)] text-[var(--brand-primary-hover)]'
+                              : 'bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          {completion ? 'Limpio' : 'Marcar limpio'}
+                        </button>
                       )}
                     </div>
                   </div>
 
-                  {isManualOverride && (
-                    <button
-                      type="button"
+                  <div>
+                    <label htmlFor={`assign-${space.id}`} className="sr-only">
+                      Responsable de {space.name}
+                    </label>
+                    <select
+                      id={`assign-${space.id}`}
                       disabled={busySpaceId === space.id}
-                      onClick={() => handleRestoreAuto(space.id)}
-                      className="min-h-[44px] px-3 rounded-xl border border-[var(--border-control)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] shrink-0 cursor-pointer"
+                      value={roommate?.id ?? ''}
+                      onChange={(e) => handleAssignChange(space.id, e.target.value)}
+                      className="w-full min-h-[44px] rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-base text-[var(--text-primary)]"
                     >
-                      Auto
-                    </button>
+                      <option value="">Sin asignar esta semana</option>
+                      {data.roommates.map((person) => (
+                        <option key={person.id} value={person.id}>
+                          {person.name}
+                          {!person.inRotation ? ' (De viaje)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {viewMode === 'this' && isManualOpen && (
+                    <form
+                      onSubmit={(e) => void handleManualComplete(e, space.id)}
+                      className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-3 space-y-2.5"
+                    >
+                      <p className="text-xs font-semibold text-[var(--text-primary)]">
+                        Registrar limpieza manual (sin foto)
+                      </p>
+                      <div>
+                        <label
+                          htmlFor={`manual-cleaner-${space.id}`}
+                          className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          ¿Quién lo limpió?
+                        </label>
+                        <select
+                          id={`manual-cleaner-${space.id}`}
+                          value={manualCleanerId}
+                          onChange={(e) => setManualCleanerId(e.target.value)}
+                          className="w-full min-h-[44px] rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-base text-[var(--text-primary)]"
+                        >
+                          {data.roommates.map((person) => (
+                            <option key={person.id} value={person.id}>
+                              {person.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`manual-note-${space.id}`}
+                          className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          Motivo o nota (opcional)
+                        </label>
+                        <input
+                          id={`manual-note-${space.id}`}
+                          type="text"
+                          maxLength={240}
+                          value={manualNote}
+                          onChange={(e) => setManualNote(e.target.value)}
+                          placeholder="Ej. Lo limpió pero no pudo subir foto"
+                          className="w-full min-h-[44px] rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setManualSpaceId(null)}
+                          className="min-h-[44px] rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={busySpaceId === space.id || !manualCleanerId}
+                          className="min-h-[44px] rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          Confirmar
+                        </button>
+                      </div>
+                    </form>
                   )}
                 </div>
-
-                <div>
-                  <label htmlFor={`assign-${space.id}`} className="sr-only">
-                    Responsable de {space.name}
-                  </label>
-                  <select
-                    id={`assign-${space.id}`}
-                    disabled={busySpaceId === space.id}
-                    value={roommate?.id ?? ''}
-                    onChange={(e) => handleAssignChange(space.id, e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-base text-[var(--text-primary)]"
-                  >
-                    <option value="">Sin asignar esta semana</option>
-                    {data.roommates.map((person) => (
-                      <option key={person.id} value={person.id}>
-                        {person.name}
-                        {!person.inRotation ? ' (De viaje)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       ) : (
@@ -380,23 +513,30 @@ export function TurnsTab({
 
                       {completion ? (
                         <div className="flex items-center gap-3 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => onPreviewPhoto(completion)}
-                            className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] active:scale-[0.98] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                          >
-                            <Eye className="h-4 w-4" aria-hidden="true" />
-                            {(completion.photoUrls?.length || 1) > 1
-                              ? `Ver ${completion.photoUrls.length} fotos`
-                              : `Ver foto (${formatDayTime(completion.completedAt)})`}
-                          </button>
+                          {(completion.photoUrls?.length || 0) > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewPhoto(completion)}
+                              className="flex-1 min-h-[44px] rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] active:scale-[0.98] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                            >
+                              <Eye className="h-4 w-4" aria-hidden="true" />
+                              {completion.photoUrls.length > 1
+                                ? `Ver ${completion.photoUrls.length} fotos`
+                                : `Ver foto (${formatDayTime(completion.completedAt)})`}
+                            </button>
+                          ) : (
+                            <span className="flex-1 min-h-[44px] px-3 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary-hover)] font-semibold text-sm inline-flex items-center justify-center gap-2">
+                              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                              Validado por admin ({formatDayTime(completion.completedAt)})
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => onOpenCamera(space)}
                             className="min-h-[44px] px-4 rounded-xl border border-[var(--border-control)] hover:bg-[var(--bg-subtle)] active:scale-[0.98] text-[var(--text-primary)] font-semibold text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Camera className="h-4 w-4" aria-hidden="true" />
-                            Repetir
+                            Subir foto
                           </button>
                         </div>
                       ) : (
@@ -469,14 +609,21 @@ export function TurnsTab({
 
                       {viewMode === 'this' ? (
                         completion ? (
-                          <button
-                            type="button"
-                            onClick={() => onPreviewPhoto(completion)}
-                            className="min-h-[44px] px-3 rounded-xl bg-[var(--brand-soft)] hover:bg-[var(--brand-soft)]/80 active:scale-[0.98] text-[var(--brand-primary-hover)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                          >
-                            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                            Ver prueba
-                          </button>
+                          (completion.photoUrls?.length || 0) > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewPhoto(completion)}
+                              className="min-h-[44px] px-3 rounded-xl bg-[var(--brand-soft)] hover:bg-[var(--brand-soft)]/80 active:scale-[0.98] text-[var(--brand-primary-hover)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                            >
+                              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                              Ver prueba
+                            </button>
+                          ) : (
+                            <span className="min-h-[44px] px-3 rounded-xl bg-[var(--brand-soft)] text-[var(--brand-primary-hover)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0">
+                              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                              Validado admin
+                            </span>
+                          )
                         ) : (
                           <button
                             type="button"

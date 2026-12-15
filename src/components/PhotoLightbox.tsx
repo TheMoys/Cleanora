@@ -21,7 +21,8 @@ export function PhotoLightbox({ completion, space, roommate, onClose }: PhotoLig
 
   const photos = useMemo(() => {
     if (!completion) return [];
-    return completion.photoUrls?.length ? completion.photoUrls : [completion.photoUrl];
+    const list = completion.photoUrls?.length ? completion.photoUrls : [completion.photoUrl];
+    return list.filter(Boolean);
   }, [completion]);
 
   const currentCompletionId = completion?.id ?? null;

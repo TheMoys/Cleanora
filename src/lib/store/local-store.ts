@@ -4,7 +4,11 @@ import path from 'node:path';
 import { generateInviteCode, normalizeInviteCode } from '@/lib/invite-code';
 import { getCycleStartDate, toLocalDateString } from '@/lib/rotation';
 import { AVATAR_PALETTE, buildDefaultSeedData, buildDefaultSpaces } from '@/lib/store/seed';
-import type { CreateCompletionInput, DataStore } from '@/lib/store/types';
+import type {
+  CreateCompletionInput,
+  CreateManualCompletionInput,
+  DataStore,
+} from '@/lib/store/types';
 import type {
   CameraChallenge,
   CleaningCompletion,
@@ -545,7 +549,36 @@ export class LocalJsonStore implements DataStore {
         note: input.note,
         captureMethod: 'live_camera',
         cameraLabel: input.cameraLabel,
+        verifiedByRoommateId: null,
         challengeToken: input.challengeToken,
+        completedAt: new Date().toISOString(),
+      };
+      db.completions.unshift(completion);
+      await writeDb(db);
+      return completion;
+    });
+  }
+
+  async createManualCompletion(
+    input: CreateManualCompletionInput,
+  ): Promise<CleaningCompletion> {
+    return serializeWrite(async () => {
+      const db = await readOrInitDb();
+      const completion: CleaningCompletion = {
+        id: crypto.randomUUID(),
+        householdId: input.householdId,
+        spaceId: input.spaceId,
+        roommateId: input.roommateId,
+        weekKey: input.weekKey,
+        photoPath: '',
+        photoUrl: '',
+        photoPaths: [],
+        photoUrls: [],
+        note: input.note,
+        captureMethod: 'admin_manual',
+        cameraLabel: 'Validado por admin',
+        verifiedByRoommateId: input.verifiedByRoommateId,
+        challengeToken: `admin-manual-${crypto.randomUUID()}`,
         completedAt: new Date().toISOString(),
       };
       db.completions.unshift(completion);
@@ -562,8 +595,9 @@ export class LocalJsonStore implements DataStore {
       .slice(0, limit)
       .map((c) => ({
         ...c,
-        photoPaths: c.photoPaths?.length ? c.photoPaths : [c.photoPath],
-        photoUrls: c.photoUrls?.length ? c.photoUrls : [c.photoUrl],
+        photoPaths: c.photoPaths?.length ? c.photoPaths : c.photoPath ? [c.photoPath] : [],
+        photoUrls: c.photoUrls?.length ? c.photoUrls : c.photoUrl ? [c.photoUrl] : [],
+        verifiedByRoommateId: c.verifiedByRoommateId ?? null,
       }));
   }
 
@@ -574,8 +608,9 @@ export class LocalJsonStore implements DataStore {
       .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
       .map((c) => ({
         ...c,
-        photoPaths: c.photoPaths?.length ? c.photoPaths : [c.photoPath],
-        photoUrls: c.photoUrls?.length ? c.photoUrls : [c.photoUrl],
+        photoPaths: c.photoPaths?.length ? c.photoPaths : c.photoPath ? [c.photoPath] : [],
+        photoUrls: c.photoUrls?.length ? c.photoUrls : c.photoUrl ? [c.photoUrl] : [],
+        verifiedByRoommateId: c.verifiedByRoommateId ?? null,
       }));
   }
 

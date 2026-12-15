@@ -3,7 +3,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { generateInviteCode, normalizeInviteCode } from '@/lib/invite-code';
 import { getCycleStartDate, toLocalDateString } from '@/lib/rotation';
 import { AVATAR_PALETTE, buildDefaultSeedData, buildDefaultSpaces } from '@/lib/store/seed';
-import type { CreateCompletionInput, DataStore } from '@/lib/store/types';
+import type {
+  CreateCompletionInput,
+  CreateManualCompletionInput,
+  DataStore,
+} from '@/lib/store/types';
 import type {
   CameraChallenge,
   CleaningCompletion,
@@ -94,11 +98,12 @@ function mapCompletion(row: Row): CleaningCompletion {
     weekKey: String(row.week_key),
     photoPath,
     photoUrl,
-    photoPaths: rawPaths.length > 0 ? rawPaths : [photoPath],
-    photoUrls: rawUrls.length > 0 ? rawUrls : [photoUrl],
+    photoPaths: rawPaths.length > 0 ? rawPaths : photoPath ? [photoPath] : [],
+    photoUrls: rawUrls.length > 0 ? rawUrls : photoUrl ? [photoUrl] : [],
     note: String(row.note ?? ''),
-    captureMethod: 'live_camera',
+    captureMethod: row.capture_method === 'admin_manual' ? 'admin_manual' : 'live_camera',
     cameraLabel: String(row.camera_label ?? 'Cámara en vivo'),
+    verifiedByRoommateId: row.verified_by_roommate_id ? String(row.verified_by_roommate_id) : null,
     challengeToken: String(row.challenge_token),
     completedAt: String(row.completed_at),
   };
@@ -673,6 +678,37 @@ export class SupabaseStore implements DataStore {
 
     if (error || !data) {
       throw new Error(error?.message || 'No se pudo guardar la limpieza');
+    }
+    return mapCompletion(data as Row);
+  }
+
+  async createManualCompletion(
+    input: CreateManualCompletionInput,
+  ): Promise<CleaningCompletion> {
+    const id = crypto.randomUUID();
+    const { data, error } = await this.client
+      .from('cleaning_completions')
+      .insert({
+        id,
+        household_id: input.householdId,
+        space_id: input.spaceId,
+        roommate_id: input.roommateId,
+        week_key: input.weekKey,
+        photo_path: '',
+        photo_url: '',
+        photo_paths: [],
+        photo_urls: [],
+        note: input.note,
+        capture_method: 'admin_manual',
+        camera_label: 'Validado por admin',
+        verified_by_roommate_id: input.verifiedByRoommateId,
+        challenge_token: `admin-manual-${crypto.randomUUID()}`,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || 'No se pudo registrar la validación manual');
     }
     return mapCompletion(data as Row);
   }

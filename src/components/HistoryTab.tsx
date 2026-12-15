@@ -1,6 +1,6 @@
 'use client';
 
-import { Camera, Images } from 'lucide-react';
+import { Camera, Images, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatDateTime, getInitials } from '@/lib/format';
 import type { CleaningCompletion, Roommate, Space } from '@/types/domain';
@@ -85,33 +85,47 @@ export function HistoryTab({
           {filtered.map((item) => {
             const space = spaceById.get(item.spaceId);
             const roommate = roommateById.get(item.roommateId);
-            const photoCount = item.photoUrls?.length || 1;
+            const verifier = item.verifiedByRoommateId
+              ? roommateById.get(item.verifiedByRoommateId)
+              : undefined;
+            const validPhotos = (item.photoUrls ?? []).filter(Boolean);
+            const isAdminManual = item.captureMethod === 'admin_manual' || validPhotos.length === 0;
+            const photoCount = validPhotos.length;
 
             return (
               <article
                 key={item.id}
                 className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden"
               >
-                <button
-                  type="button"
-                  onClick={() => onPreviewPhoto(item)}
-                  aria-label={`Ampliar ${photoCount > 1 ? `${photoCount} fotos` : 'foto'} de ${space?.name ?? 'limpieza'} hecha por ${roommate?.name ?? 'compañero'}`}
-                  className="relative block w-full aspect-[4/3] bg-[var(--bg-subtle)] overflow-hidden cursor-pointer group"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={item.photoUrl}
-                    alt={`Limpieza de ${space?.name ?? 'espacio'} por ${roommate?.name ?? 'compañero'}`}
-                    loading="lazy"
-                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                  />
-                  {photoCount > 1 && (
-                    <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
-                      <Images className="h-3.5 w-3.5" aria-hidden="true" />
-                      {photoCount} fotos
+                {isAdminManual ? (
+                  <div className="bg-[var(--brand-soft)] px-4 py-3 flex items-center gap-2 text-xs font-semibold text-[var(--brand-primary-hover)]">
+                    <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      Validado por admin{verifier ? ` (${verifier.name})` : ''} · Sin foto
                     </span>
-                  )}
-                </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewPhoto(item)}
+                    aria-label={`Ampliar ${photoCount > 1 ? `${photoCount} fotos` : 'foto'} de ${space?.name ?? 'limpieza'} hecha por ${roommate?.name ?? 'compañero'}`}
+                    className="relative block w-full aspect-[4/3] bg-[var(--bg-subtle)] overflow-hidden cursor-pointer group"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={validPhotos[0]}
+                      alt={`Limpieza de ${space?.name ?? 'espacio'} por ${roommate?.name ?? 'compañero'}`}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                    />
+                    {photoCount > 1 && (
+                      <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-1 text-xs font-semibold text-white">
+                        <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                        {photoCount} fotos
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 <div className="p-3.5 space-y-2">
                   <div className="flex items-center gap-2 min-w-0">

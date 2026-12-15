@@ -67,8 +67,9 @@ CREATE TABLE IF NOT EXISTS cleaning_completions (
   photo_paths JSONB NOT NULL DEFAULT '[]'::jsonb,
   photo_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
   note TEXT NOT NULL DEFAULT '',
-  capture_method TEXT NOT NULL CHECK (capture_method = 'live_camera'),
+  capture_method TEXT NOT NULL CHECK (capture_method IN ('live_camera', 'admin_manual')),
   camera_label TEXT NOT NULL DEFAULT 'Cámara en vivo',
+  verified_by_roommate_id UUID REFERENCES roommates(id) ON DELETE SET NULL,
   challenge_token TEXT NOT NULL UNIQUE,
   completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

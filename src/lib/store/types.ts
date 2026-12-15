@@ -28,6 +28,15 @@ export interface CreateCompletionInput {
   images: CompletionImageInput[];
 }
 
+export interface CreateManualCompletionInput {
+  householdId: string;
+  spaceId: string;
+  roommateId: string;
+  verifiedByRoommateId: string;
+  weekKey: string;
+  note: string;
+}
+
 export interface DataStore {
   getMode(): 'supabase' | 'local';
   ensureInitialized(): Promise<Household>;
@@ -118,6 +127,7 @@ export interface DataStore {
   }): Promise<{ ok: true } | { ok: false; reason: string }>;
 
   createCompletion(input: CreateCompletionInput): Promise<CleaningCompletion>;
+  createManualCompletion(input: CreateManualCompletionInput): Promise<CleaningCompletion>;
   listCompletions(householdId: string, limit?: number): Promise<CleaningCompletion[]>;
   listCompletionsForWeek(householdId: string, weekKey: string): Promise<CleaningCompletion[]>;
 

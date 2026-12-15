@@ -74,8 +74,9 @@ export interface CleaningCompletion {
   photoPaths: string[];
   photoUrls: string[];
   note: string;
-  captureMethod: 'live_camera';
+  captureMethod: 'live_camera' | 'admin_manual';
   cameraLabel: string;
+  verifiedByRoommateId: string | null;
   challengeToken: string;
   completedAt: string;
 }
